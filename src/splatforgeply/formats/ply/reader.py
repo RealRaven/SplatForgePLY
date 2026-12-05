@@ -170,8 +170,9 @@ def _extract_vertex(
         rgb = np.stack(
             [columns["red"], columns["green"], columns["blue"]], axis=1
         ).astype(np.float64, copy=False)
-        # uchar channels are stored as ints in 0..255; floats in 0..1
-        if rgb.max() > 1.001:
+        # uchar channels are stored as ints in 0..255; floats in 0..1.
+        # Guard against empty clouds — .max() has no identity there.
+        if rgb.size > 0 and rgb.max() > 1.001:
             rgb = rgb / 255.0
         colors = np.clip(rgb, 0.0, 1.0).astype(np.float32, copy=False)
     elif all(k in columns for k in ("f_dc_0", "f_dc_1", "f_dc_2")):
