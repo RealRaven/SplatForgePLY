@@ -28,7 +28,11 @@ def rasterize(
         ``(texture_size, texture_size, 4)`` uint8 RGBA image.
     """
     atlas = np.zeros((texture_size, texture_size, 4), dtype=np.uint8)
-    atlas[..., 3] = 255  # Opaque white background (avoids black seams)
+    # Dark gray background makes the texture obviously visible in Blender
+    atlas[..., 0] = 40
+    atlas[..., 1] = 40
+    atlas[..., 2] = 40
+    atlas[..., 3] = 255
 
     for f in faces:
         # UVs -> pixel coordinates
