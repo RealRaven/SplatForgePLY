@@ -41,3 +41,33 @@ def is_watertight(faces: np.ndarray) -> bool:
             key = (a, b) if a < b else (b, a)
             counts[key] = counts.get(key, 0) + 1
     return all(c == 2 for c in counts.values())
+
+
+def compute_vertex_normals(vertices: np.ndarray, faces: np.ndarray) -> np.ndarray:
+    """Compute smooth, area-weighted vertex normals.
+    
+    Args:
+        vertices: (V, 3) float array.
+        faces: (F, 3) int array.
+        
+    Returns:
+        (V, 3) float32 normalized normals.
+    """
+    # 1. Calculate face normals (not normalized yet = area weighted)
+    v0 = vertices[faces[:, 0]]
+    v1 = vertices[faces[:, 1]]
+    v2 = vertices[faces[:, 2]]
+    face_normals = np.cross(v1 - v0, v2 - v0)
+
+    # 2. Accumulate face normals into their vertices
+    vertex_normals = np.zeros_like(vertices, dtype=np.float64)
+    np.add.at(vertex_normals, faces[:, 0], face_normals)
+    np.add.at(vertex_normals, faces[:, 1], face_normals)
+    np.add.at(vertex_normals, faces[:, 2], face_normals)
+
+    # 3. Normalize
+    lengths = np.linalg.norm(vertex_normals, axis=1, keepdims=True)
+    lengths[lengths == 0] = 1.0  # Avoid division by zero
+    vertex_normals = vertex_normals / lengths
+
+    return vertex_normals.astype(np.float32)

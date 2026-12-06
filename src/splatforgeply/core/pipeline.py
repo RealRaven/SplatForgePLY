@@ -21,6 +21,7 @@ from splatforgeply.formats.ply.reader import read_ply
 from splatforgeply.meshing.surface_nets_mesher import surface_nets
 from splatforgeply.uvwrapping.naive_packer import unwrap
 from splatforgeply.uvwrapping.rasterizer import rasterize
+from splatforgeply.meshing.mesh_utils import compute_vertex_normals
 
 
 def convert(
@@ -60,24 +61,44 @@ def convert(
     vertices, faces = surface_nets(density, level=level, spacing=spacing, origin=origin)
     if len(vertices) == 0 or len(faces) == 0:
         raise PipelineError("Surface nets produced an empty mesh")
-
+    
     # 4. Color Transfer
     vertex_colors = transfer_colors(vertices, positions, colors)
+
+    # --- Calculate smooth normals ---
+    normals = compute_vertex_normals(vertices, faces)
 
     # 5. Export to Memory (BytesIO)
     buffer = io.BytesIO()
     
     if options.mode == "vertex":
-        write_glb(buffer, vertices, faces, vertex_colors=vertex_colors)
+        write_glb(
+            buffer, vertices, faces, 
+            normals=normals, 
+            vertex_colors=vertex_colors
+        )
     else:
         unwelded_verts = vertices[faces.reshape(-1)]
         unwelded_colors = vertex_colors[faces.reshape(-1)]
+        
+        # Must also unweld normals to match the new vertex order!
+        unwelded_normals = normals[faces.reshape(-1)] 
+        
         uvs, new_faces = unwrap(faces)
         atlas = rasterize(uvs, new_faces, unwelded_colors, options.texture_size)
         png_bytes = encode_png(atlas)
-        write_glb(buffer, unwelded_verts, new_faces, uvs=uvs, texture_png=png_bytes)
+        
+        write_glb(
+            buffer, unwelded_verts, new_faces, 
+            normals=unwelded_normals, 
+            uvs=uvs, 
+            texture_png=png_bytes
+        )
     
     glb_bytes = buffer.getvalue()
+
+    # 6. Optional Disk Save
+    # ... rest of the file ...
 
     # 6. Optional Disk Save
     if output_path is not None:
@@ -88,5 +109,3 @@ def convert(
 
     # Return vertex_colors as the 4th element
     return glb_bytes, vertices, faces, vertex_colors
-
-    return glb_bytes, vertices, faces

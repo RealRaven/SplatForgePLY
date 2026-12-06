@@ -55,6 +55,7 @@ def write_glb(
     positions: np.ndarray,
     faces: np.ndarray,
     *,
+    normals: Optional[np.ndarray] = None,  # <-- ADD THIS
     uvs: Optional[np.ndarray] = None,
     vertex_colors: Optional[np.ndarray] = None,
     texture_png: Optional[bytes] = None,
@@ -131,6 +132,12 @@ def write_glb(
         )
     )
     attributes["POSITION"] = 0
+
+    if normals is not None:
+        normals = np.ascontiguousarray(normals, dtype=np.float32)
+        norm_view = buf.add(normals.tobytes(), target=TARGET_ARRAY_BUFFER)
+        accessors.append(make_accessor(norm_view, FLOAT, len(normals), TYPE_VEC3))
+        attributes["NORMAL"] = len(accessors) - 1
 
     if use_texture:
         uv_view = buf.add(uvs.tobytes(), target=TARGET_ARRAY_BUFFER)
