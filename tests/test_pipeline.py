@@ -44,8 +44,8 @@ def test_end_to_end_produces_glb(tmp_path, dense_cube_cloud):
     glb_path = tmp_path / "cube.glb"
     write_ply_binary(str(ply), positions, colors)
 
-    # Generate to memory + write to disk
-    glb_bytes, verts, faces = convert(
+    # Unpack 4 values
+    glb_bytes, verts, faces, out_colors = convert(
         str(ply), str(glb_path),
         voxel_resolution=16,
         smooth_sigma=1.0,
@@ -77,7 +77,7 @@ def test_bake_mode_produces_textured_glb(tmp_path, dense_cube_cloud):
     write_ply_binary(str(ply), positions, colors)
 
     # Unpack the returned tuple
-    glb_bytes, verts, faces = convert(
+    glb_bytes, verts, faces, out_colors = convert(
         str(ply), str(glb),
         mode="bake",
         voxel_resolution=16,
@@ -137,7 +137,7 @@ def test_pipeline_with_rotation(tmp_path, dense_cube_cloud):
     write_ply_binary(str(ply), positions, colors)
 
     # Unpack the returned tuple
-    glb_bytes, verts, faces = convert(
+    glb_bytes, verts, faces, out_colors = convert(
         str(ply), str(glb),
         voxel_resolution=16,
         rotation_x=45,

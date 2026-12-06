@@ -86,4 +86,7 @@ def convert(
         with open(output_path, "wb") as f:
             f.write(glb_bytes)
 
+    # Return vertex_colors as the 4th element
+    return glb_bytes, vertices, faces, vertex_colors
+
     return glb_bytes, vertices, faces

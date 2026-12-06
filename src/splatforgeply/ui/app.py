@@ -86,23 +86,23 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
 
         def worker():
             try:
-                # Generate to RAM
-                glb_bytes, verts, faces = convert(self.input_path, output_path=None, **opts)
-                self.after(0, self._on_success, glb_bytes, verts, faces)
+                # Now expects 4 values
+                glb_bytes, verts, faces, colors = convert(self.input_path, output_path=None, **opts)
+                self.after(0, self._on_success, glb_bytes, verts, faces, colors)
             except Exception as e:
                 self.after(0, self._on_error, str(e))
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def _on_success(self, glb_bytes, verts, faces):
+    def _on_success(self, glb_bytes, verts, faces, colors):
         self.is_busy = False
         self.glb_bytes = glb_bytes
         self.btn_convert.configure(state="normal", text="REGENERATE PREVIEW")
         self.btn_save.configure(state="normal")
         self.status_lbl.configure(text="● Preview Ready", text_color=theme.ACCENT_CYAN)
         
-        # Update the 3D view
-        self.preview.set_mesh(verts, faces)
+        # Pass colors to preview
+        self.preview.set_mesh(verts, faces, colors)
 
     def _on_error(self, msg):
         self.is_busy = False
