@@ -76,17 +76,20 @@ def test_bake_mode_produces_textured_glb(tmp_path, dense_cube_cloud):
     glb = tmp_path / "cube.glb"
     write_ply_binary(str(ply), positions, colors)
 
-    result = convert(
+    # Unpack the returned tuple
+    glb_bytes, verts, faces = convert(
         str(ply), str(glb),
         mode="bake",
         voxel_resolution=16,
         texture_size=256,
     )
 
-    assert result == str(glb)
+    assert isinstance(glb_bytes, bytes)
+    assert len(glb_bytes) > 0
     assert glb.exists()
+    assert glb.read_bytes() == glb_bytes
 
-    gltf = _validate_glb(glb.read_bytes())
+    gltf = _validate_glb(glb_bytes)
     assert len(gltf["meshes"]) == 1
     prim = gltf["meshes"][0]["primitives"][0]
     
@@ -133,7 +136,8 @@ def test_pipeline_with_rotation(tmp_path, dense_cube_cloud):
     glb = tmp_path / "cube.glb"
     write_ply_binary(str(ply), positions, colors)
 
-    result = convert(
+    # Unpack the returned tuple
+    glb_bytes, verts, faces = convert(
         str(ply), str(glb),
         voxel_resolution=16,
         rotation_x=45,
@@ -141,6 +145,9 @@ def test_pipeline_with_rotation(tmp_path, dense_cube_cloud):
         rotation_z=45
     )
 
-    assert result == str(glb)
-    gltf = _validate_glb(glb.read_bytes())
+    assert isinstance(glb_bytes, bytes)
+    assert glb.exists()
+    assert glb.read_bytes() == glb_bytes
+    
+    gltf = _validate_glb(glb_bytes)
     assert len(gltf["meshes"]) == 1

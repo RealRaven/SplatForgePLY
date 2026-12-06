@@ -12,7 +12,9 @@ If both ``texture_png`` and ``vertex_colors`` are supplied, the texture wins
 
 from __future__ import annotations
 
+import io
 import json
+import os
 import struct
 from typing import Optional
 
@@ -49,7 +51,7 @@ _SAMPLER_WRAP_REPEAT = 10497
 
 
 def write_glb(
-    path: str,
+    path: str | os.PathLike | io.BytesIO,
     positions: np.ndarray,
     faces: np.ndarray,
     *,
