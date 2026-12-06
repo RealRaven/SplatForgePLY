@@ -1,11 +1,11 @@
 """Unit tests for the preset loader."""
 
-import json
-from pathlib import Path
+from __future__ import annotations
+
 import pytest
 
-from splatforgeply.presets import load_preset
 from splatforgeply.exceptions import PresetError
+from splatforgeply.presets import load_preset
 
 
 def test_load_fast_preset():
@@ -30,26 +30,20 @@ def test_invalid_preset_name():
         load_preset("super_ultra_mega_quality")
 
 
-def test_corrupt_preset(tmp_path, monkeypatch):
-    # Write a corrupt JSON file to a temporary preset dir
-    corrupt_file = tmp_path / "corrupt.json"
-    corrupt_file.write_text("{invalid json")
-    
-    # Monkeypatch the loader to look in tmp_path
-    import splatforgeply.presets.loader as loader
-    original_path = loader.Path
-    
-    class MockPath:
-        def __init__(self, path):
-            self.path = tmp_path if str(path).endswith("presets") else Path(path)
-        def __truediv__(self, other):
-            return Path(self.path) / other
-        def exists(self):
-            return True
-        def open(self, *args, **kwargs):
-            return open(self.path / "corrupt.json", *args, **kwargs)
+def test_corrupt_preset(tmp_path):
+    # Write a malformed JSON file to a temp directory
+    corrupt = tmp_path / "corrupt.json"
+    corrupt.write_text("{invalid json")
 
-    monkeypatch.setattr(loader, "Path", MockPath)
-    
     with pytest.raises(PresetError, match="Invalid JSON"):
-        load_preset("corrupt")
+        load_preset("corrupt", preset_dir=tmp_path)
+
+
+def test_custom_preset_dir(tmp_path):
+    # Write a valid custom preset
+    custom = tmp_path / "my_custom.json"
+    custom.write_text('{"voxel_resolution": 42, "mode": "vertex"}')
+
+    data = load_preset("my_custom", preset_dir=tmp_path)
+    assert data["voxel_resolution"] == 42
+    assert data["mode"] == "vertex"
