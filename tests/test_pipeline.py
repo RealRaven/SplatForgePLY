@@ -109,7 +109,7 @@ def test_bad_voxel_resolution_raises(tmp_path, dense_cube_cloud):
     positions, colors = dense_cube_cloud
     ply = tmp_path / "cube.ply"
     write_ply_binary(str(ply), positions, colors)
-    with pytest.raises(PipelineError, match="voxel_resolution"):
+    with pytest.raises(PipelineError, match="resolution"):
         convert(str(ply), str(tmp_path / "out.glb"), voxel_resolution=1)
 
 

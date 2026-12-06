@@ -191,15 +191,23 @@ def write_glb(
 
     total_length = 12 + 8 + len(json_bytes) + 8 + len(bin_data)
 
-    with open(path, "wb") as f:
-        f.write(_MAGIC)
-        f.write(struct.pack("<I", _VERSION))
-        f.write(struct.pack("<I", total_length))
+    # Assemble the full binary into memory first
+    output = bytearray()
+    output.extend(_MAGIC)
+    output.extend(struct.pack("<I", _VERSION))
+    output.extend(struct.pack("<I", total_length))
+    
+    output.extend(struct.pack("<I", len(json_bytes)))
+    output.extend(_JSON_CHUNK_TYPE)
+    output.extend(json_bytes)
+    
+    output.extend(struct.pack("<I", len(bin_data)))
+    output.extend(_BIN_CHUNK_TYPE)
+    output.extend(bin_data)
 
-        f.write(struct.pack("<I", len(json_bytes)))
-        f.write(_JSON_CHUNK_TYPE)
-        f.write(json_bytes)
-
-        f.write(struct.pack("<I", len(bin_data)))
-        f.write(_BIN_CHUNK_TYPE)
-        f.write(bin_data)
+    # Write to disk if path is a string, otherwise write to buffer
+    if isinstance(path, (str, os.PathLike)):
+        with open(path, "wb") as f:
+            f.write(output)
+    else:
+        path.write(output)
