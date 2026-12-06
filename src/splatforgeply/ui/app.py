@@ -26,8 +26,11 @@ class App:
     def __init__(self) -> None:
         self.root = TkinterDnD.Tk() if HAS_DND else tk.Tk()
         self.root.title("SplatForgePLY")
-        self.root.geometry("540x560")
-        self.root.resizable(False, False)
+        
+        # Increased height to 680 and allowed vertical resizing
+        self.root.geometry("560x680")
+        self.root.resizable(False, True)
+        self.root.minsize(560, 650)
         self.root.configure(bg="#f5f5f5")
 
         self.input_path: Path | None = None
@@ -40,17 +43,17 @@ class App:
         tk.Label(
             self.root, text="SplatForgePLY",
             font=("Helvetica", 20, "bold"), bg="#f5f5f5",
-        ).pack(pady=(20, 2))
+        ).pack(pady=(15, 2))
         tk.Label(
             self.root, text="Convert 3D Gaussian Splatting PLY to GLB",
             font=("Helvetica", 11), fg="#666", bg="#f5f5f5",
-        ).pack(pady=(0, 15))
+        ).pack(pady=(0, 10))
 
         # Drop Zone
         self.zone_frame = tk.Frame(
             self.root, bg="#ffffff", bd=2, relief="groove"
         )
-        self.zone_frame.pack(fill="x", padx=25, pady=10, ipady=35)
+        self.zone_frame.pack(fill="x", padx=25, pady=10, ipady=30)
 
         default_text = (
             "Drag & drop a .ply file here\n(or click to browse)"
@@ -93,11 +96,11 @@ class App:
 
         # Settings
         settings_frame = tk.Frame(self.root, bg="#f5f5f5")
-        settings_frame.pack(fill="x", padx=25, pady=10)
+        settings_frame.pack(fill="x", padx=25, pady=5)
         settings_frame.columnconfigure(1, weight=1)
 
         tk.Label(
-            settings_frame, text="Voxel Resolution:", bg="#f5f5f5"
+            settings_frame, text="Voxel Resolution:", bg="#f5f5f5", font=("Helvetica", 10)
         ).grid(row=0, column=0, sticky="w")
         self.res_var = tk.IntVar(value=128)
         self.res_scale = tk.Scale(
@@ -108,15 +111,15 @@ class App:
         self.res_scale.grid(row=0, column=1, sticky="ew", padx=10)
 
         tk.Label(
-            settings_frame, text="Texture Size:", bg="#f5f5f5"
-        ).grid(row=1, column=0, sticky="w", pady=(10, 0))
+            settings_frame, text="Texture Size:", bg="#f5f5f5", font=("Helvetica", 10)
+        ).grid(row=1, column=0, sticky="w", pady=(5, 0))
         self.tex_var = tk.IntVar(value=1024)
         self.tex_scale = tk.Scale(
             settings_frame, from_=256, to=4096, orient="horizontal",
             variable=self.tex_var, showvalue=True, resolution=256,
             bg="#f5f5f5", bd=0, highlightthickness=0,
         )
-        self.tex_scale.grid(row=1, column=1, sticky="ew", padx=10, pady=(10, 0))
+        self.tex_scale.grid(row=1, column=1, sticky="ew", padx=10, pady=(5, 0))
 
         # Convert Button
         self.btn = tk.Button(
@@ -125,7 +128,8 @@ class App:
             activebackground="#45a049", activeforeground="white",
             relief="flat", command=self._start,
         )
-        self.btn.pack(fill="x", padx=25, pady=20, ipady=6)
+        # Moved pady to 15 so it fits nicely without getting pushed off screen
+        self.btn.pack(fill="x", padx=25, pady=15, ipady=6)
 
         # Status
         self.status = tk.Label(
