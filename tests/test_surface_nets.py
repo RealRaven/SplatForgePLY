@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from splatforgeply.meshing import surface_nets
+from splatforgeply.meshing.surface_nets_mesher import surface_nets   # ← updated
 from splatforgeply.meshing.mesh_utils import (
     face_normals,
     is_watertight,
