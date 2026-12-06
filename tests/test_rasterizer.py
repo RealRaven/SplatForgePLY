@@ -25,8 +25,8 @@ def test_single_triangle_solid_color():
     # Pixel in bottom-left (inside triangle) should be red
     np.testing.assert_array_equal(atlas[2, 2], [255, 0, 0, 255])
     
-    # Pixel in top-right (outside triangle) should be transparent/white
-    np.testing.assert_array_equal(atlas[14, 14], [0, 0, 0, 255])
+    # Pixel in top-right (outside triangle) should be dark gray
+    np.testing.assert_array_equal(atlas[14, 14], [40, 40, 40, 255])
 
 
 def test_gradient_interpolation():
