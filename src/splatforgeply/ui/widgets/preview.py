@@ -7,7 +7,7 @@ from splatforgeply.ui import theme
 
 class PreviewCanvas(tk.Canvas):
     def __init__(self, master):
-        super().__init__(master, bg="#121020", highlightthickness=0) # Slightly lighter bg
+        super().__init__(master, bg="#121020", highlightthickness=0)
         self.bind("<Configure>", self._on_resize)
         self.mesh_data = None
         self.rot_angle = math.radians(45)
@@ -42,23 +42,21 @@ class PreviewCanvas(tk.Canvas):
         size = (verts.max(axis=0) - verts.min(axis=0)).max()
         scale = min(w, h) / (size * 1.5)
         
-        # 2. Rotate and project vertices to 2D
+        # 2. Vectorized Rotation and Projection
         cos_r, sin_r = math.cos(self.rot_angle), math.sin(self.rot_angle)
         
-        pts_2d = []
-        z_depths = []
-        for v in verts:
-            v = v - center
-            x = v[0] * cos_r - v[1] * sin_r
-            y = v[0] * sin_r + v[1] * cos_r
-            z = v[2]
-            
-            proj_x = x * scale + w/2
-            proj_y = (y * 0.5 - z) * scale + h/2
-            pts_2d.append((proj_x, proj_y))
-            z_depths.append(y * 0.5 - z) # Depth for sorting
-
-        pts_2d = np.array(pts_2d)
+        # Translate to origin
+        v = verts - center
+        x = v[:, 0] * cos_r - v[:, 1] * sin_r
+        y = v[:, 0] * sin_r + v[:, 1] * cos_r
+        z = v[:, 2]
+        
+        # Project to 2D
+        proj_x = x * scale + w/2
+        proj_y = (y * 0.5 - z) * scale + h/2
+        
+        pts_2d = np.column_stack((proj_x, proj_y))
+        z_depths = y * 0.5 - z  # Depth array for sorting
 
         # 3. Calculate face normals for lighting
         p0 = pts_2d[faces[:, 0]]
@@ -78,7 +76,7 @@ class PreviewCanvas(tk.Canvas):
 
         # 4. Sort faces back-to-front
         face_z = (z_depths[faces[:, 0]] + z_depths[faces[:, 1]] + z_depths[faces[:, 2]]) / 3
-        sort_indices = np.argsort(face_z)[::-1] # Largest depth first
+        sort_indices = np.argsort(face_z)[::-1]  # Largest depth first
 
         # 5. Draw the triangles
         for idx in sort_indices:
