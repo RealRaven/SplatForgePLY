@@ -14,9 +14,9 @@ class PreviewCanvas(tk.Canvas):
 
     def set_mesh(self, vertices, faces, colors):
         """Store the mesh. Decimate faces to keep Tkinter responsive."""
-        # Tkinter struggles above ~8,000 individual polygons
-        if len(faces) > 8000:
-            step = len(faces) // 8000
+        # Increased limit to 30,000 to keep the model looking solid
+        if len(faces) > 30000:
+            step = len(faces) // 30000
             faces = faces[::step]
             
         if colors is not None and colors.max() <= 1.0:
@@ -98,10 +98,10 @@ class PreviewCanvas(tk.Canvas):
             
             color = f"#{r:02x}{g:02x}{b:02x}"
             
-            # Draw polygon
+            # Force width=1 to close gaps between tiny triangles
             self.create_polygon(
                 p0[0], p0[1], p1[0], p1[1], p2[0], p2[1],
-                outline=color, fill=color
+                outline=color, fill=color, width=1
             )
 
     def rotate_90(self):
