@@ -121,3 +121,22 @@ def test_default_options_work(tmp_path, dense_cube_cloud):
     convert(str(ply), str(glb), voxel_resolution=16)
     assert glb.exists()
     _validate_glb(glb.read_bytes())
+
+
+def test_pipeline_with_rotation(tmp_path, dense_cube_cloud):
+    positions, colors = dense_cube_cloud
+    ply = tmp_path / "cube.ply"
+    glb = tmp_path / "cube.glb"
+    write_ply_binary(str(ply), positions, colors)
+
+    result = convert(
+        str(ply), str(glb),
+        voxel_resolution=16,
+        rotation_x=45,
+        rotation_y=45,
+        rotation_z=45
+    )
+
+    assert result == str(glb)
+    gltf = _validate_glb(glb.read_bytes())
+    assert len(gltf["meshes"]) == 1

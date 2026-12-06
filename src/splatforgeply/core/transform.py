@@ -1,0 +1,54 @@
+"""Geometric transformations for point clouds."""
+
+from __future__ import annotations
+
+import numpy as np
+
+
+def rotate_points(
+    positions: np.ndarray,
+    rx: float,
+    ry: float,
+    rz: float,
+) -> np.ndarray:
+    """Rotate a point cloud around its bounding-box center.
+
+    Args:
+        positions: ``(N, 3)`` array of point positions.
+        rx, ry, rz: Rotation angles in degrees around the X, Y, and Z axes.
+
+    Returns:
+        Rotated ``(N, 3)`` array.
+    """
+    if rx == 0.0 and ry == 0.0 and rz == 0.0:
+        return positions
+
+    positions = np.asarray(positions, dtype=np.float64)
+    
+    # 1. Find the center so we rotate in place
+    mins = positions.min(axis=0)
+    maxs = positions.max(axis=0)
+    center = (mins + maxs) / 2.0
+
+    # 2. Translate to origin
+    pos_centered = positions - center
+
+    # 3. Build rotation matrices
+    rx_rad = np.radians(rx)
+    ry_rad = np.radians(ry)
+    rz_rad = np.radians(rz)
+
+    cx, sx = np.cos(rx_rad), np.sin(rx_rad)
+    cy, sy = np.cos(ry_rad), np.sin(ry_rad)
+    cz, sz = np.cos(rz_rad), np.sin(rz_rad)
+
+    Rx = np.array([[1, 0, 0], [0, cx, -sx], [0, sx, cx]])
+    Ry = np.array([[cy, 0, sy], [0, 1, 0], [-sy, 0, cy]])
+    Rz = np.array([[cz, -sz, 0], [sz, cz, 0], [0, 0, 1]])
+
+    # Combined rotation matrix (Z * Y * X)
+    R = Rz @ Ry @ Rx
+
+    # 4. Apply rotation and translate back
+    rotated = (R @ pos_centered.T).T
+    return rotated + center

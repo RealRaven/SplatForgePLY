@@ -1,4 +1,4 @@
-"""Neon Dashboard UI for SplatForgePLY using CustomTkinter."""
+"""Neon Dashboard UI with Tabbed Controls."""
 
 from __future__ import annotations
 
@@ -16,16 +16,15 @@ try:
 except ImportError:
     HAS_DND = False
 
-# --- Neon Dashboard Palette ---
-BG_COLOR = "#0B0914"           # Deep midnight purple
-CARD_BG = "#161224"            # Slightly lighter card background
-BORDER_COLOR = "#2D2445"       # Subtle card border
+# --- Palette ---
+BG_COLOR = "#0B0914"
+CARD_BG = "#161224"
+BORDER_COLOR = "#2D2445"
 TEXT_MAIN = "#FFFFFF"
 TEXT_MUTED = "#8B85A1"
-
-ACCENT_PINK = "#FF007F"        # Neon pink for main actions
-ACCENT_CYAN = "#00F0FF"        # Neon cyan for sliders/status
-ACCENT_PURPLE = "#7000FF"      # Deep purple for hover states
+ACCENT_PINK = "#FF007F"
+ACCENT_CYAN = "#00F0FF"
+ACCENT_PURPLE = "#7000FF"
 
 ctk.set_appearance_mode("Dark")
 
@@ -44,7 +43,6 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         self.output_path: Path | None = None
         self.is_converting = False
 
-        # Grid layout for the dashboard
         self.grid_columnconfigure(0, weight=1)
         self.grid_columnconfigure(1, weight=1)
         self.grid_rowconfigure(1, weight=1)
@@ -52,35 +50,26 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         self._build_ui()
 
     def _build_ui(self) -> None:
-        # ==========================================
-        # 1. Top Header (Like the search bar row)
-        # ==========================================
+        # --- Top Header ---
         header = ctk.CTkFrame(self, fg_color="transparent")
         header.grid(row=0, column=0, columnspan=2, padx=30, pady=(25, 10), sticky="ew")
         
         ctk.CTkLabel(
             header, text="SplatForge", 
-            font=ctk.CTkFont(family="Helvetica", size=28, weight="bold"),
-            text_color=TEXT_MAIN
+            font=ctk.CTkFont(size=28, weight="bold"), text_color=TEXT_MAIN
         ).pack(side="left")
-        
         ctk.CTkLabel(
             header, text="PLY", 
-            font=ctk.CTkFont(family="Helvetica", size=28, weight="bold"),
-            text_color=ACCENT_PINK
+            font=ctk.CTkFont(size=28, weight="bold"), text_color=ACCENT_PINK
         ).pack(side="left", padx=(2, 0))
 
-        # Top right "Status Badge"
         self.top_status = ctk.CTkLabel(
             header, text="● System Ready", 
-            font=ctk.CTkFont(size=12, weight="bold"),
-            text_color=ACCENT_CYAN
+            font=ctk.CTkFont(size=12, weight="bold"), text_color=ACCENT_CYAN
         )
         self.top_status.pack(side="right", pady=8)
 
-        # ==========================================
-        # 2. Left Column: Input Dropzone
-        # ==========================================
+        # --- Left Card (Input) ---
         left_card = ctk.CTkFrame(self, fg_color=CARD_BG, corner_radius=16, border_width=1, border_color=BORDER_COLOR)
         left_card.grid(row=1, column=0, padx=(30, 15), pady=10, sticky="nsew")
         
@@ -111,97 +100,152 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
             self.drop_label.drop_target_register(DND_FILES)
             self.drop_label.dnd_bind("<<Drop>>", self._on_drop)
 
-        # File info text
         self.file_info = ctk.CTkLabel(left_card, text="No file selected", text_color=TEXT_MUTED)
         self.file_info.pack(pady=(5, 20))
 
-        # ==========================================
-        # 3. Right Column: Settings & Export
-        # ==========================================
+        # --- Right Card (Parameters via Tabview) ---
         right_card = ctk.CTkFrame(self, fg_color=CARD_BG, corner_radius=16, border_width=1, border_color=BORDER_COLOR)
         right_card.grid(row=1, column=1, padx=(15, 30), pady=10, sticky="nsew")
 
         ctk.CTkLabel(
             right_card, text="2. Parameters", 
             font=ctk.CTkFont(size=14, weight="bold"), text_color=TEXT_MUTED
-        ).pack(anchor="w", padx=20, pady=(20, 10))
+        ).pack(anchor="w", padx=20, pady=(20, 5))
 
-        # --- Mode Toggles ---
-        self.mode_var = ctk.StringVar(value="bake")
+        # Use Tabview to hold all the sliders without taking up too much height
+        self.tabview = ctk.CTkTabview(
+            right_card, fg_color="#1E1833", 
+            segmented_button_selected_color=ACCENT_PINK,
+            segmented_button_selected_hover_color=ACCENT_PURPLE,
+            text_color=TEXT_MAIN
+        )
+        self.tabview.pack(fill="both", expand=True, padx=10, pady=(0, 10))
         
-        rb_bake = ctk.CTkRadioButton(
-            right_card, text="Baked Texture (Standard GLB)", 
-            variable=self.mode_var, value="bake", command=self._update_ui,
-            fg_color=ACCENT_CYAN, hover_color=ACCENT_CYAN, text_color=TEXT_MAIN
-        )
-        rb_bake.pack(anchor="w", padx=20, pady=5)
-        
-        rb_vertex = ctk.CTkRadioButton(
-            right_card, text="Vertex Colors (Lightweight)", 
-            variable=self.mode_var, value="vertex", command=self._update_ui,
-            fg_color=ACCENT_CYAN, hover_color=ACCENT_CYAN, text_color=TEXT_MAIN
-        )
-        rb_vertex.pack(anchor="w", padx=20, pady=5)
+        tab_out = self.tabview.add("Output")
+        tab_mesh = self.tabview.add("Mesh")
+        tab_rot = self.tabview.add("Transform")
 
-        # --- Sliders ---
-        slider_frame = ctk.CTkFrame(right_card, fg_color="transparent")
-        slider_frame.pack(fill="x", padx=20, pady=(15, 10))
+        self._build_output_tab(tab_out)
+        self._build_mesh_tab(tab_mesh)
+        self._build_rotation_tab(tab_rot)
 
-        ctk.CTkLabel(slider_frame, text="Voxel Resolution", text_color=TEXT_MUTED).pack(anchor="w")
-        self.res_slider = ctk.CTkSlider(
-            slider_frame, from_=32, to=256, number_of_steps=28, 
-            progress_color=ACCENT_PINK, button_color=TEXT_MAIN, button_hover_color=ACCENT_CYAN,
-            command=self._on_res_change
-        )
-        self.res_slider.set(128)
-        self.res_slider.pack(fill="x", pady=(0, 5))
-        self.res_val = ctk.CTkLabel(slider_frame, text="128³", text_color=ACCENT_CYAN, font=ctk.CTkFont(weight="bold"))
-        self.res_val.pack(anchor="e")
-
-        ctk.CTkLabel(slider_frame, text="Texture Size", text_color=TEXT_MUTED).pack(anchor="w", pady=(10, 0))
-        self.tex_slider = ctk.CTkSlider(
-            slider_frame, from_=256, to=4096, number_of_steps=15,
-            progress_color=ACCENT_PINK, button_color=TEXT_MAIN, button_hover_color=ACCENT_CYAN,
-            command=self._on_tex_change
-        )
-        self.tex_slider.set(1024)
-        self.tex_slider.pack(fill="x", pady=(0, 5))
-        self.tex_val = ctk.CTkLabel(slider_frame, text="1024px", text_color=ACCENT_CYAN, font=ctk.CTkFont(weight="bold"))
-        self.tex_val.pack(anchor="e")
-
-        # ==========================================
-        # 4. Bottom Section: Save & Action
-        # ==========================================
-        # Output path (Styled like a command input)
-        out_frame = ctk.CTkFrame(right_card, fg_color="transparent")
-        out_frame.pack(fill="x", padx=20, pady=(10, 0))
-        
-        ctk.CTkLabel(out_frame, text="Output Path", text_color=TEXT_MUTED).pack(anchor="w")
-        self.out_entry = ctk.CTkEntry(
-            out_frame, fg_color="#1E1833", border_color=BORDER_COLOR, text_color=TEXT_MAIN
-        )
-        self.out_entry.pack(side="left", fill="x", expand=True, pady=5)
-        
-        self.browse_out_btn = ctk.CTkButton(
-            out_frame, text="...", width=40, fg_color="#2D2445", hover_color=ACCENT_PURPLE,
-            command=self._browse_output
-        )
-        self.browse_out_btn.pack(side="right", padx=(10, 0), pady=5)
-
-        # Massive Action Button
+        # --- Bottom Action Button ---
         self.btn = ctk.CTkButton(
             self, text="CONVERT TO GLB", height=54,
             font=ctk.CTkFont(size=18, weight="bold"),
             fg_color=ACCENT_PINK, hover_color=ACCENT_PURPLE,
-            text_color=TEXT_MAIN, corner_radius=12,
-            command=self._start
+            text_color=TEXT_MAIN, corner_radius=12, command=self._start
         )
         self.btn.grid(row=2, column=0, columnspan=2, padx=30, pady=(10, 30), sticky="ew")
 
         self._update_ui()
 
     # ------------------------------------------------------------------
-    # UI Helpers & Logic
+    # Tab Builders
+    # ------------------------------------------------------------------
+    def _build_output_tab(self, parent) -> None:
+        self.mode_var = ctk.StringVar(value="bake")
+        
+        ctk.CTkRadioButton(
+            parent, text="Baked Texture (Standard GLB)", variable=self.mode_var, value="bake",
+            command=self._update_ui, fg_color=ACCENT_CYAN, hover_color=ACCENT_CYAN, text_color=TEXT_MAIN
+        ).pack(anchor="w", padx=10, pady=5)
+        
+        ctk.CTkRadioButton(
+            parent, text="Vertex Colors (Lightweight)", variable=self.mode_var, value="vertex",
+            command=self._update_ui, fg_color=ACCENT_CYAN, hover_color=ACCENT_CYAN, text_color=TEXT_MAIN
+        ).pack(anchor="w", padx=10, pady=5)
+
+        # Texture Size
+        ctk.CTkLabel(parent, text="Texture Size", text_color=TEXT_MUTED).pack(anchor="w", padx=10, pady=(15, 0))
+        self.tex_slider = ctk.CTkSlider(
+            parent, from_=256, to=4096, number_of_steps=15,
+            progress_color=ACCENT_PINK, button_color=TEXT_MAIN, button_hover_color=ACCENT_CYAN,
+            command=self._on_tex_change
+        )
+        self.tex_slider.set(1024)
+        self.tex_slider.pack(fill="x", padx=10, pady=(0, 5))
+        self.tex_val = ctk.CTkLabel(parent, text="1024px", text_color=ACCENT_CYAN, font=ctk.CTkFont(weight="bold"))
+        self.tex_val.pack(anchor="e", padx=10)
+
+        # Output Path
+        ctk.CTkLabel(parent, text="Output Path", text_color=TEXT_MUTED).pack(anchor="w", padx=10, pady=(15, 0))
+        out_frame = ctk.CTkFrame(parent, fg_color="transparent")
+        out_frame.pack(fill="x", padx=10, pady=5)
+        
+        self.out_entry = ctk.CTkEntry(
+            out_frame, fg_color=CARD_BG, border_color=BORDER_COLOR, text_color=TEXT_MAIN
+        )
+        self.out_entry.pack(side="left", fill="x", expand=True)
+        
+        ctk.CTkButton(
+            out_frame, text="...", width=40, fg_color="#2D2445", hover_color=ACCENT_PURPLE,
+            command=self._browse_output
+        ).pack(side="right", padx=(10, 0))
+
+    def _build_mesh_tab(self, parent) -> None:
+        # Voxel Resolution
+        ctk.CTkLabel(parent, text="Voxel Resolution", text_color=TEXT_MUTED).pack(anchor="w", padx=10, pady=(10, 0))
+        self.res_slider = ctk.CTkSlider(
+            parent, from_=32, to=256, number_of_steps=28,
+            progress_color=ACCENT_PINK, button_color=TEXT_MAIN, button_hover_color=ACCENT_CYAN,
+            command=self._on_res_change
+        )
+        self.res_slider.set(128)
+        self.res_slider.pack(fill="x", padx=10, pady=(0, 5))
+        self.res_val = ctk.CTkLabel(parent, text="128³", text_color=ACCENT_CYAN, font=ctk.CTkFont(weight="bold"))
+        self.res_val.pack(anchor="e", padx=10)
+
+        # Smoothing
+        ctk.CTkLabel(parent, text="Smoothing Sigma", text_color=TEXT_MUTED).pack(anchor="w", padx=10, pady=(10, 0))
+        self.smooth_slider = ctk.CTkSlider(
+            parent, from_=0.0, to=3.0, number_of_steps=30,
+            progress_color=ACCENT_PINK, button_color=TEXT_MAIN, button_hover_color=ACCENT_CYAN,
+            command=lambda v: self.smooth_val.configure(text=f"{v:.1f}")
+        )
+        self.smooth_slider.set(1.0)
+        self.smooth_slider.pack(fill="x", padx=10, pady=(0, 5))
+        self.smooth_val = ctk.CTkLabel(parent, text="1.0", text_color=ACCENT_CYAN, font=ctk.CTkFont(weight="bold"))
+        self.smooth_val.pack(anchor="e", padx=10)
+
+        # Level Fraction
+        ctk.CTkLabel(parent, text="Surface Level", text_color=TEXT_MUTED).pack(anchor="w", padx=10, pady=(10, 0))
+        self.level_slider = ctk.CTkSlider(
+            parent, from_=0.05, to=0.5, number_of_steps=45,
+            progress_color=ACCENT_PINK, button_color=TEXT_MAIN, button_hover_color=ACCENT_CYAN,
+            command=lambda v: self.level_val.configure(text=f"{v:.2f}")
+        )
+        self.level_slider.set(0.15)
+        self.level_slider.pack(fill="x", padx=10, pady=(0, 5))
+        self.level_val = ctk.CTkLabel(parent, text="0.15", text_color=ACCENT_CYAN, font=ctk.CTkFont(weight="bold"))
+        self.level_val.pack(anchor="e", padx=10)
+
+    def _build_rotation_tab(self, parent) -> None:
+        def make_rot_row(label, default_cmd, default_val, r):
+            ctk.CTkLabel(parent, text=label, text_color=TEXT_MUTED).pack(anchor="w", padx=10, pady=(10, 0))
+            slider = ctk.CTkSlider(
+                parent, from_=-180, to=180, number_of_steps=360,
+                progress_color=ACCENT_PINK, button_color=TEXT_MAIN, button_hover_color=ACCENT_CYAN,
+                command=default_cmd
+            )
+            slider.set(0)
+            slider.pack(fill="x", padx=10, pady=(0, 5))
+            val = ctk.CTkLabel(parent, text="0°", text_color=ACCENT_CYAN, font=ctk.CTkFont(weight="bold"))
+            val.pack(anchor="e", padx=10)
+            return slider, val
+
+        self.rot_x_slider, self.rot_x_val = make_rot_row(
+            "Rotation X", lambda v: self.rot_x_val.configure(text=f"{int(v)}°"), 0, 0
+        )
+        self.rot_y_slider, self.rot_y_val = make_rot_row(
+            "Rotation Y", lambda v: self.rot_y_val.configure(text=f"{int(v)}°"), 0, 1
+        )
+        self.rot_z_slider, self.rot_z_val = make_rot_row(
+            "Rotation Z", lambda v: self.rot_z_val.configure(text=f"{int(v)}°"), 0, 2
+        )
+
+    # ------------------------------------------------------------------
+    # Logic & Helpers
     # ------------------------------------------------------------------
     def _on_res_change(self, value):
         self.res_val.configure(text=f"{int(value)}³")
@@ -253,7 +297,6 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         
         self.out_entry.delete(0, "end")
         self.out_entry.insert(0, str(self.output_path))
-        
         self.top_status.configure(text="● Ready to Convert", text_color=ACCENT_PINK)
 
     def _start(self) -> None:
@@ -272,18 +315,22 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         self.btn.configure(state="disabled", text="PROCESSING...", fg_color="#2D2445")
         self.top_status.configure(text="● Processing...", text_color=ACCENT_PINK)
 
-        mode = self.mode_var.get()
-        res = int(self.res_slider.get())
-        tex = int(self.tex_slider.get())
-        out_path = self.output_path
+        # Gather all options from UI
+        kwargs = {
+            "mode": self.mode_var.get(),
+            "voxel_resolution": int(self.res_slider.get()),
+            "texture_size": int(self.tex_slider.get()),
+            "smooth_sigma": float(self.smooth_slider.get()),
+            "level_fraction": float(self.level_slider.get()),
+            "rotation_x": float(self.rot_x_slider.get()),
+            "rotation_y": float(self.rot_y_slider.get()),
+            "rotation_z": float(self.rot_z_slider.get()),
+        }
 
         def worker() -> None:
             try:
-                convert(
-                    self.input_path, out_path,
-                    mode=mode, voxel_resolution=res, texture_size=tex,
-                )
-                self.after(0, self._on_success, out_path)
+                convert(self.input_path, self.output_path, **kwargs)
+                self.after(0, self._on_success, self.output_path)
             except Exception as e:
                 self.after(0, self._on_error, str(e))
 

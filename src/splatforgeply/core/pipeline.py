@@ -18,6 +18,7 @@ from splatforgeply.formats.ply.reader import read_ply
 from splatforgeply.meshing.surface_nets_mesher import surface_nets
 from splatforgeply.uvwrapping.naive_packer import unwrap
 from splatforgeply.uvwrapping.rasterizer import rasterize
+from splatforgeply.core.transform import rotate_points
 
 
 def convert(
@@ -41,6 +42,14 @@ def convert(
     positions, colors = read_ply(str(input_path))
     if len(positions) == 0:
         raise PipelineError(f"Input PLY has no vertex data: {input_path}")
+
+    # Apply rotation immediately after reading
+    positions = rotate_points(
+        positions, 
+        options.rotation_x, 
+        options.rotation_y, 
+        options.rotation_z
+    )
 
     # 2. Voxelize
     density, origin, spacing = voxelize(positions, resolution=options.voxel_resolution)
