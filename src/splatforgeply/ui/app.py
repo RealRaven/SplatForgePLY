@@ -36,7 +36,7 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         self.TkdndVersion = TkinterDnD._require(self)
 
         self.title("SplatForgePLY Dashboard")
-        self.geometry("860x640")
+        self.geometry("1980x1080")
         self.resizable(False, False)
         self.configure(fg_color=BG_COLOR)
 
