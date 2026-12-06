@@ -21,7 +21,7 @@ from splatforgeply.formats.ply.reader import read_ply
 from splatforgeply.meshing.surface_nets_mesher import surface_nets
 from splatforgeply.uvwrapping.naive_packer import unwrap
 from splatforgeply.uvwrapping.rasterizer import rasterize
-from splatforgeply.meshing.mesh_utils import compute_vertex_normals
+from splatforgeply.meshing.mesh_utils import compute_vertex_normals, remove_small_islands
 
 
 def convert(
@@ -61,11 +61,14 @@ def convert(
     vertices, faces = surface_nets(density, level=level, spacing=spacing, origin=origin)
     if len(vertices) == 0 or len(faces) == 0:
         raise PipelineError("Surface nets produced an empty mesh")
-    
+
+    # Remove floating islands ---
+    vertices, faces = remove_small_islands(vertices, faces)
+    if len(vertices) == 0 or len(faces) == 0:
+        raise PipelineError("Mesh became empty after removing islands")
+
     # 4. Color Transfer
     vertex_colors = transfer_colors(vertices, positions, colors)
-
-    # --- Calculate smooth normals ---
     normals = compute_vertex_normals(vertices, faces)
 
     # 5. Export to Memory (BytesIO)

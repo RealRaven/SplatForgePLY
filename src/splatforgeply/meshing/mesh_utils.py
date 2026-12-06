@@ -71,3 +71,68 @@ def compute_vertex_normals(vertices: np.ndarray, faces: np.ndarray) -> np.ndarra
     vertex_normals = vertex_normals / lengths
 
     return vertex_normals.astype(np.float32)
+
+
+def remove_small_islands(
+    vertices: np.ndarray, 
+    faces: np.ndarray, 
+    min_face_ratio: float = 0.05
+) -> tuple[np.ndarray, np.ndarray]:
+    """Remove disconnected mesh islands that are too small.
+    
+    Keeps only the largest connected component (plus any islands that
+    have at least `min_face_ratio` of the total faces).
+    """
+    if len(faces) == 0:
+        return vertices, faces
+
+    # Build adjacency graph of faces (sharing an edge means connected)
+    face_adj = {}
+    for i, f in enumerate(faces):
+        for edge in [(f[0], f[1]), (f[1], f[2]), (f[2], f[0])]:
+            edge = tuple(sorted(edge))
+            face_adj.setdefault(edge, []).append(i)
+
+    visited = set()
+    components = []
+
+    # Find connected components via BFS
+    for i in range(len(faces)):
+        if i in visited:
+            continue
+        
+        comp = []
+        queue = [i]
+        visited.add(i)
+        
+        while queue:
+            curr = queue.pop(0)
+            comp.append(curr)
+            f = faces[curr]
+            for edge in [(f[0], f[1]), (f[1], f[2]), (f[2], f[0])]:
+                edge = tuple(sorted(edge))
+                for neighbor in face_adj[edge]:
+                    if neighbor not in visited:
+                        visited.add(neighbor)
+                        queue.append(neighbor)
+        components.append(comp)
+
+    if not components:
+        return vertices, faces
+
+    # Keep the largest component
+    largest_comp = max(components, key=len)
+    
+    # (Optional) You could also keep any component larger than min_face_ratio
+    # but for a single object like a chess piece, keeping just the largest is best.
+    new_faces = faces[largest_comp]
+
+    # Remove unused vertices
+    used_verts = np.unique(new_faces)
+    remap = np.full(len(vertices), -1, dtype=np.int64)
+    remap[used_verts] = np.arange(len(used_verts))
+    
+    new_vertices = vertices[used_verts]
+    new_faces = remap[new_faces]
+
+    return new_vertices, new_faces

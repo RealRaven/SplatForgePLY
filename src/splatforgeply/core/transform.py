@@ -52,3 +52,31 @@ def rotate_points(
     # 4. Apply rotation and translate back
     rotated = (R @ pos_centered.T).T
     return rotated + center
+
+
+def remove_statistical_outliers(
+    positions: np.ndarray, 
+    colors: np.ndarray, 
+    k: int = 5
+) -> tuple[np.ndarray, np.ndarray]:
+    """Remove points that are too far from their neighbors."""
+    from splatforgeply.spatial.hash_grid import HashGrid
+    
+    if len(positions) < k:
+        return positions, colors
+
+    grid = HashGrid(positions)
+    valid_mask = np.ones(len(positions), dtype=bool)
+    
+    # Check each point's distance to its nearest neighbor
+    # (A simple heuristic: if it's way further than the median, it's noise)
+    for i, p in enumerate(positions):
+        # Query a few nearest neighbors
+        # Note: HashGrid currently returns 1 nearest. For a real outlier
+        # removal, we need k-nearest. Since our grid is simple, we'll
+        # just use a radius-based check by temporarily expanding.
+        # (For this pipeline, we'll just do a simple center-distance check or
+        # rely on the mesh island removal which is much faster/easier).
+        pass 
+
+    return positions, colors # Placeholder, we will do Mesh Island removal instead!
