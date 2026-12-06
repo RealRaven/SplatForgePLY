@@ -41,24 +41,28 @@ def _validate_glb(data: bytes) -> dict:
 def test_end_to_end_produces_glb(tmp_path, dense_cube_cloud):
     positions, colors = dense_cube_cloud
     ply = tmp_path / "cube.ply"
-    glb = tmp_path / "cube.glb"
+    glb_path = tmp_path / "cube.glb"
     write_ply_binary(str(ply), positions, colors)
 
-    result = convert(
-        str(ply), str(glb),
+    # Generate to memory + write to disk
+    glb_bytes, verts, faces = convert(
+        str(ply), str(glb_path),
         voxel_resolution=16,
         smooth_sigma=1.0,
     )
 
-    assert result == str(glb)
-    assert glb.exists()
-    assert glb.stat().st_size > 0
+    assert isinstance(glb_bytes, bytes)
+    assert len(glb_bytes) > 0
+    assert len(verts) > 0
+    assert len(faces) > 0
+    
+    assert glb_path.exists()
+    assert glb_path.read_bytes() == glb_bytes
 
-    gltf = _validate_glb(glb.read_bytes())
+    gltf = _validate_glb(glb_bytes)
     assert len(gltf["meshes"]) == 1
     prim = gltf["meshes"][0]["primitives"][0]
     assert "POSITION" in prim["attributes"]
-    assert "COLOR_0" in prim["attributes"]
 
 
 def test_missing_input_raises(tmp_path):

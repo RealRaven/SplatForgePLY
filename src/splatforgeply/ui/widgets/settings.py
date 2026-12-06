@@ -1,0 +1,69 @@
+"""Settings panel with tabs."""
+import customtkinter as ctk
+from splatforgeply.ui import theme
+
+class SettingsPanel(ctk.CTkFrame):
+    def __init__(self, master):
+        super().__init__(master, fg_color=theme.CARD_BG, corner_radius=16, border_width=1, border_color=theme.BORDER_COLOR)
+        
+        ctk.CTkLabel(self, text="2. Parameters", font=ctk.CTkFont(size=14, weight="bold"), text_color=theme.TEXT_MUTED).pack(anchor="w", padx=20, pady=(20, 5))
+
+        self.tabview = ctk.CTkTabview(self, fg_color="#1E1833", segmented_button_selected_color=theme.ACCENT_PINK, segmented_button_selected_hover_color=theme.ACCENT_PURPLE, text_color=theme.TEXT_MAIN)
+        self.tabview.pack(fill="both", expand=True, padx=10, pady=(0, 10))
+        
+        tab_out = self.tabview.add("Output")
+        tab_mesh = self.tabview.add("Mesh")
+        tab_rot = self.tabview.add("Transform")
+
+        self._build_output_tab(tab_out)
+        self._build_mesh_tab(tab_mesh)
+        self._build_rotation_tab(tab_rot)
+
+    def _build_output_tab(self, parent):
+        self.mode_var = ctk.StringVar(value="bake")
+        ctk.CTkRadioButton(parent, text="Baked Texture (Standard GLB)", variable=self.mode_var, value="bake", fg_color=theme.ACCENT_CYAN, hover_color=theme.ACCENT_CYAN, text_color=theme.TEXT_MAIN).pack(anchor="w", padx=10, pady=5)
+        ctk.CTkRadioButton(parent, text="Vertex Colors (Lightweight)", variable=self.mode_var, value="vertex", fg_color=theme.ACCENT_CYAN, hover_color=theme.ACCENT_CYAN, text_color=theme.TEXT_MAIN).pack(anchor="w", padx=10, pady=5)
+        
+        ctk.CTkLabel(parent, text="Texture Size", text_color=theme.TEXT_MUTED).pack(anchor="w", padx=10, pady=(15, 0))
+        self.tex_slider = ctk.CTkSlider(parent, from_=256, to=4096, number_of_steps=15, progress_color=theme.ACCENT_PINK, button_color=theme.TEXT_MAIN, command=lambda v: self.tex_val.configure(text=f"{int(v)}px"))
+        self.tex_slider.set(1024)
+        self.tex_slider.pack(fill="x", padx=10, pady=(0, 5))
+        self.tex_val = ctk.CTkLabel(parent, text="1024px", text_color=theme.ACCENT_CYAN, font=ctk.CTkFont(weight="bold"))
+        self.tex_val.pack(anchor="e", padx=10)
+
+    def _build_mesh_tab(self, parent):
+        ctk.CTkLabel(parent, text="Voxel Resolution", text_color=theme.TEXT_MUTED).pack(anchor="w", padx=10, pady=(10, 0))
+        self.res_slider = ctk.CTkSlider(parent, from_=32, to=256, number_of_steps=28, progress_color=theme.ACCENT_PINK, button_color=theme.TEXT_MAIN, command=lambda v: self.res_val.configure(text=f"{int(v)}³"))
+        self.res_slider.set(128)
+        self.res_slider.pack(fill="x", padx=10, pady=(0, 5))
+        self.res_val = ctk.CTkLabel(parent, text="128³", text_color=theme.ACCENT_CYAN, font=ctk.CTkFont(weight="bold"))
+        self.res_val.pack(anchor="e", padx=10)
+
+        ctk.CTkLabel(parent, text="Smoothing Sigma", text_color=theme.TEXT_MUTED).pack(anchor="w", padx=10, pady=(10, 0))
+        self.smooth_slider = ctk.CTkSlider(parent, from_=0.0, to=3.0, number_of_steps=30, progress_color=theme.ACCENT_PINK, button_color=theme.TEXT_MAIN, command=lambda v: self.smooth_val.configure(text=f"{v:.1f}"))
+        self.smooth_slider.set(1.0)
+        self.smooth_slider.pack(fill="x", padx=10, pady=(0, 5))
+        self.smooth_val = ctk.CTkLabel(parent, text="1.0", text_color=theme.ACCENT_CYAN, font=ctk.CTkFont(weight="bold"))
+        self.smooth_val.pack(anchor="e", padx=10)
+
+    def _build_rotation_tab(self, parent):
+        self.rot_sliders = {}
+        for axis in ["X", "Y", "Z"]:
+            ctk.CTkLabel(parent, text=f"Rotation {axis}", text_color=theme.TEXT_MUTED).pack(anchor="w", padx=10, pady=(10, 0))
+            val_lbl = ctk.CTkLabel(parent, text="0°", text_color=theme.ACCENT_CYAN, font=ctk.CTkFont(weight="bold"))
+            slider = ctk.CTkSlider(parent, from_=-180, to=180, number_of_steps=360, progress_color=theme.ACCENT_PINK, button_color=theme.TEXT_MAIN, command=lambda v, l=val_lbl: l.configure(text=f"{int(v)}°"))
+            slider.set(0)
+            slider.pack(fill="x", padx=10, pady=(0, 5))
+            val_lbl.pack(anchor="e", padx=10)
+            self.rot_sliders[axis] = slider
+
+    def get_options(self) -> dict:
+        return {
+            "mode": self.mode_var.get(),
+            "voxel_resolution": int(self.res_slider.get()),
+            "texture_size": int(self.tex_slider.get()),
+            "smooth_sigma": float(self.smooth_slider.get()),
+            "rotation_x": float(self.rot_sliders["X"].get()),
+            "rotation_y": float(self.rot_sliders["Y"].get()),
+            "rotation_z": float(self.rot_sliders["Z"].get()),
+        }
