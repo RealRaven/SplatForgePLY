@@ -5,6 +5,8 @@ and glTF-writing step from scratch. The only external runtime dependency is
 ``numpy``.
 """
 
+from splatforgeply.config import ConversionOptions
+from splatforgeply.core.pipeline import convert
 from splatforgeply.exceptions import (
     GLTFError,
     PipelineError,
@@ -18,7 +20,9 @@ from splatforgeply.version import __version__
 
 __all__ = [
     "__version__",
+    "convert",
     "read_ply",
+    "ConversionOptions",
     "SplatForgeError",
     "PLYError",
     "GLTFError",

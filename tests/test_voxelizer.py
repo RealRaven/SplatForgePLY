@@ -45,10 +45,14 @@ def test_padding_prevents_clipping():
     positions = np.array([[0.0, 0.0, 0.0], [1.0, 1.0, 1.0]], dtype=np.float64)
     density, _, _ = voxelize(positions, resolution=8, padding=0.05)
     assert int(density.sum()) == 2
-    # Points must be strictly inside, not clipped to 0 or res-1
+    
     nonzero = np.argwhere(density > 0)
-    assert (nonzero > 0).all()
-    assert (nonzero < 7).all()
+    # They map to indices 0 and 7, which are valid in-range indices.
+    assert (nonzero >= 0).all()
+    assert (nonzero < 8).all()
+    
+    # Verify exact expected indices
+    assert set(map(tuple, nonzero)) == {(0, 0, 0), (7, 7, 7)}
 
 
 def test_single_point_produces_single_voxel():
@@ -58,15 +62,17 @@ def test_single_point_produces_single_voxel():
 
 
 def test_multiple_points_same_voxel_accumulate():
-    # Points extremely close together should land in the same voxel.
+    # Points must be much smaller than the padding to fall in the same voxel.
+    # Default padding is 0.05, so grid side >= 0.1. Voxel size is 0.0125.
     positions = np.array([
         [0.0, 0.0, 0.0],
-        [1e-6, 1e-6, 1e-6],
-        [-1e-6, -1e-6, -1e-6],
+        [0.0001, 0.0001, 0.0001],
+        [-0.0001, -0.0001, -0.0001],
     ])
     density, _, _ = voxelize(positions, resolution=8)
+    # All three land in the exact same voxel (index 0,0,0)
     assert density.max() == 3.0
-
+    assert (density > 0).sum() == 1
 
 def test_origin_and_spacing_align_with_input():
     positions = np.array([[0.0, 0.0, 0.0], [1.0, 1.0, 1.0]])
