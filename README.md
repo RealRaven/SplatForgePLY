@@ -43,7 +43,7 @@ pip install splatforgeply
 git clone https://github.com/RealRaven/splatforgeply.git
 cd splatforgeply
 
-python -m venv .venv
+python -m venv .venv             # python3 -m venv .venv  
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
 
 pip install -e .                 # installs the package + CLI
