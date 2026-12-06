@@ -62,17 +62,19 @@ def test_single_point_produces_single_voxel():
 
 
 def test_multiple_points_same_voxel_accumulate():
-    # Points must be much smaller than the padding to fall in the same voxel.
-    # Default padding is 0.05, so grid side >= 0.1. Voxel size is 0.0125.
+    # Identical points must map to the exact same voxel.
+    # (Using distinct points arranged symmetrically around their center would
+    # straddle a voxel boundary, because the bounding box center always lands
+    # exactly at index resolution/2 in a padded, cube-expanded volume.)
     positions = np.array([
         [0.0, 0.0, 0.0],
-        [0.0001, 0.0001, 0.0001],
-        [-0.0001, -0.0001, -0.0001],
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0],
     ])
     density, _, _ = voxelize(positions, resolution=8)
-    # All three land in the exact same voxel (index 0,0,0)
     assert density.max() == 3.0
     assert (density > 0).sum() == 1
+    
 
 def test_origin_and_spacing_align_with_input():
     positions = np.array([[0.0, 0.0, 0.0], [1.0, 1.0, 1.0]])
