@@ -1,206 +1,185 @@
-"""Unit tests for the surface nets mesher."""
+"""Naive surface nets mesher.
+
+Surface nets is a simpler alternative to marching cubes that produces one
+vertex per active voxel (a voxel with a sign change among its 8 corners) and
+connects the 4 voxels around each crossing edge into a quad. Vertices are
+placed at voxel centers; a later optimization can move them to the average
+of the crossing points (that's "dual contouring").
+
+Winding convention: every face's outward normal (by the right-hand rule on
+its vertex order) points from the dense side toward the empty side. In glTF
+that makes the mesh render correctly under backface culling.
+"""
 
 from __future__ import annotations
 
 import numpy as np
-import pytest
 
-from splatforgeply.meshing import surface_nets
-from splatforgeply.meshing.mesh_utils import (
-    face_normals,
-    is_watertight,
-    mesh_bounds,
-)
+from splatforgeply.meshing.base import Mesher
 
 
-# ---------------------------------------------------------------------------
-# Degenerate inputs
-# ---------------------------------------------------------------------------
+def surface_nets(
+    density: np.ndarray,
+    level: float,
+    spacing: tuple[float, float, float] | np.ndarray = (1.0, 1.0, 1.0),
+    origin: tuple[float, float, float] | np.ndarray = (0.0, 0.0, 0.0),
+) -> tuple[np.ndarray, np.ndarray]:
+    """Extract a triangle mesh from a scalar density field.
 
+    Args:
+        density: ``(X, Y, Z)`` float array of density values.
+        level: Isovalue. Voxels with ``density > level`` are "inside".
+        spacing: Voxel size along each axis.
+        origin: World position of sample ``(0, 0, 0)``.
 
-def test_bad_density_shape_raises():
-    with pytest.raises(ValueError, match="3D"):
-        surface_nets(np.zeros((10, 10)), level=0.5)
+    Returns:
+        ``vertices``: ``(V, 3)`` float64 world-space positions.
+        ``faces``: ``(F, 3)`` int64 triangle indices with outward winding.
 
+    Raises:
+        ValueError: If ``density`` is not 3D.
+    """
+    density = np.asarray(density, dtype=np.float64)
+    if density.ndim != 3:
+        raise ValueError(f"density must be 3D, got shape {density.shape}")
 
-def test_empty_density_returns_empty():
-    v, f = surface_nets(np.zeros((0, 0, 0)), level=0.5)
-    assert v.shape == (0, 3)
-    assert f.shape == (0, 3)
+    spacing = np.asarray(spacing, dtype=np.float64)
+    origin = np.asarray(origin, dtype=np.float64)
+    if spacing.shape != (3,):
+        raise ValueError(f"spacing must have 3 elements, got {spacing.shape}")
+    if origin.shape != (3,):
+        raise ValueError(f"origin must have 3 elements, got {origin.shape}")
 
+    X, Y, Z = density.shape
 
-def test_all_inside_returns_empty():
-    density = np.ones((5, 5, 5))
-    v, f = surface_nets(density, level=0.5)
-    assert len(v) == 0 and len(f) == 0
+    # A grid smaller than 3×3×3 has no cell surrounded by four other cells,
+    # so surface nets can't produce any quads. Bail out early.
+    if X < 3 or Y < 3 or Z < 3:
+        return np.zeros((0, 3), dtype=np.float64), np.zeros((0, 3), dtype=np.int64)
 
+    inside = density > level
 
-def test_all_outside_returns_empty():
-    density = np.zeros((5, 5, 5))
-    v, f = surface_nets(density, level=0.5)
-    assert len(v) == 0 and len(f) == 0
+    # --- Active cells: not all 8 corners agree ---
+    ref = inside[:-1, :-1, :-1]
+    active = np.zeros((X - 1, Y - 1, Z - 1), dtype=bool)
+    for dx in (0, 1):
+        for dy in (0, 1):
+            for dz in (0, 1):
+                active |= inside[dx:X - 1 + dx, dy:Y - 1 + dy, dz:Z - 1 + dz] != ref
 
+    cell_coords = np.argwhere(active)
+    n_verts = len(cell_coords)
+    if n_verts == 0:
+        return np.zeros((0, 3), dtype=np.float64), np.zeros((0, 3), dtype=np.int64)
 
-def test_too_small_grid_returns_empty():
-    density = np.zeros((2, 3, 3))
-    density[1, 1, 1] = 1.0
-    v, f = surface_nets(density, level=0.5)
-    assert len(v) == 0 and len(f) == 0
+    vert_map = np.full((X - 1, Y - 1, Z - 1), -1, dtype=np.int64)
+    vert_map[active] = np.arange(n_verts)
 
+    vertices = (cell_coords.astype(np.float64) + 0.5) * spacing + origin
 
-# ---------------------------------------------------------------------------
-# Single-voxel cube (3×3×3 with center inside)
-# ---------------------------------------------------------------------------
+    # --- Collect quads from every crossing edge ---
+    quads = _collect_quads(inside, vert_map)
+    if len(quads) == 0:
+        return np.zeros((0, 3), dtype=np.float64), np.zeros((0, 3), dtype=np.int64)
 
+    # Triangulate each quad into two triangles with consistent winding.
+    tris = np.concatenate(
+        [quads[:, [0, 1, 2]], quads[:, [0, 2, 3]]],
+        axis=0,
+    ).astype(np.int64)
 
-def test_single_voxel_produces_eight_verts():
-    density = np.zeros((3, 3, 3))
-    density[1, 1, 1] = 1.0
-    v, f = surface_nets(density, level=0.5)
-
-    # All 8 cells share the single inside corner, so all 8 are active.
-    assert len(v) == 8
-    # 6 crossing edges → 6 quads → 12 triangles.
-    assert len(f) == 12
-
-
-def test_single_voxel_vertex_positions_at_cell_centers():
-    density = np.zeros((3, 3, 3))
-    density[1, 1, 1] = 1.0
-    v, f = surface_nets(
-        density, level=0.5,
-        spacing=(1.0, 1.0, 1.0),
-        origin=(0.0, 0.0, 0.0),
-    )
-    # Expected cell centers: all 8 corners of the cube from (0.5,0.5,0.5)
-    # to (1.5,1.5,1.5).
-    expected = {
-        (0.5, 0.5, 0.5), (1.5, 0.5, 0.5), (0.5, 1.5, 0.5), (1.5, 1.5, 0.5),
-        (0.5, 0.5, 1.5), (1.5, 0.5, 1.5), (0.5, 1.5, 1.5), (1.5, 1.5, 1.5),
-    }
-    got = {tuple(np.round(row, 6)) for row in v}
-    assert got == expected
-
-
-def test_single_voxel_mesh_is_watertight():
-    density = np.zeros((3, 3, 3))
-    density[1, 1, 1] = 1.0
-    _, f = surface_nets(density, level=0.5)
-    assert is_watertight(f)
-
-
-def test_single_voxel_winding_points_outward():
-    density = np.zeros((3, 3, 3))
-    density[1, 1, 1] = 1.0
-    v, f = surface_nets(density, level=0.5)
-
-    # Center of the sphere we encoded is at cell (1,1,1) → (1.5, 1.5, 1.5).
-    center = np.array([1.0, 1.0, 1.0])
-
-    normals = face_normals(v, f)
-    centroids = v[f].mean(axis=1)
-    radial = centroids - center
-    dots = (normals * radial).sum(axis=1)
-
-    # Every face's normal must point away from the center.
-    assert (dots > 0).all(), f"inward-facing triangles: {np.sum(dots <= 0)}"
+    return vertices, tris
 
 
 # ---------------------------------------------------------------------------
-# Sphere: bigger, more realistic
+# Quad generation
 # ---------------------------------------------------------------------------
 
 
-def _sphere_density(n=21, radius=1.0, extent=2.0):
-    """Return (density, spacing, origin) for a padded density grid."""
-    coords = np.linspace(-extent, extent, n)
-    X, Y, Z = np.meshgrid(coords, coords, coords, indexing="ij")
-    density = np.where(X * X + Y * Y + Z * Z < radius * radius, 1.0, 0.0)
-    step = coords[1] - coords[0]
-    spacing = (step, step, step)
-    origin = (coords[0], coords[0], coords[0])
-    return density, spacing, origin
+def _collect_quads(
+    inside: np.ndarray, vert_map: np.ndarray
+) -> np.ndarray:
+    """Return an ``(M, 4)`` array of cell-vertex indices forming quads."""
+    X, Y, Z = inside.shape
+    quads: list[np.ndarray] = []
+
+    # --- X-edges: from (i,j,k) to (i+1,j,k) ---
+    if X >= 2 and Y >= 3 and Z >= 3:
+        cross = inside[:-1, 1:-1, 1:-1] != inside[1:, 1:-1, 1:-1]
+        xi, yj, zk = np.where(cross)
+        yj = yj + 1
+        zk = zk + 1
+        if len(xi):
+            v0 = vert_map[xi, yj - 1, zk - 1]
+            v1 = vert_map[xi, yj, zk - 1]
+            v2 = vert_map[xi, yj, zk]
+            v3 = vert_map[xi, yj - 1, zk]
+            quads.append(_quad_with_winding(
+                v0, v1, v2, v3,
+                flip=~inside[xi, yj, zk],
+            ))
+
+    # --- Y-edges: from (i,j,k) to (i,j+1,k) ---
+    if X >= 3 and Y >= 2 and Z >= 3:
+        cross = inside[1:-1, :-1, 1:-1] != inside[1:-1, 1:, 1:-1]
+        xi, yj, zk = np.where(cross)
+        xi = xi + 1
+        zk = zk + 1
+        if len(xi):
+            v0 = vert_map[xi - 1, yj, zk - 1]
+            v1 = vert_map[xi - 1, yj, zk]
+            v2 = vert_map[xi, yj, zk]
+            v3 = vert_map[xi, yj, zk - 1]
+            quads.append(_quad_with_winding(
+                v0, v1, v2, v3,
+                flip=~inside[xi, yj, zk],
+            ))
+
+    # --- Z-edges: from (i,j,k) to (i,j,k+1) ---
+    if X >= 3 and Y >= 3 and Z >= 2:
+        cross = inside[1:-1, 1:-1, :-1] != inside[1:-1, 1:-1, 1:]
+        xi, yj, zk = np.where(cross)
+        xi = xi + 1
+        yj = yj + 1
+        if len(xi):
+            v0 = vert_map[xi - 1, yj - 1, zk]
+            v1 = vert_map[xi, yj - 1, zk]
+            v2 = vert_map[xi, yj, zk]
+            v3 = vert_map[xi - 1, yj, zk]
+            quads.append(_quad_with_winding(
+                v0, v1, v2, v3,
+                flip=~inside[xi, yj, zk],
+            ))
+
+    if not quads:
+        return np.zeros((0, 4), dtype=np.int64)
+
+    return np.concatenate(quads, axis=0)
 
 
-def test_sphere_produces_surface():
-    density, spacing, origin = _sphere_density()
-    v, f = surface_nets(density, level=0.5, spacing=spacing, origin=origin)
-    assert len(v) > 100
-    assert len(f) > 200
+def _quad_with_winding(
+    v0: np.ndarray,
+    v1: np.ndarray,
+    v2: np.ndarray,
+    v3: np.ndarray,
+    flip: np.ndarray,
+) -> np.ndarray:
+    """Return an ``(M, 4)`` quad array, reversing winding where ``flip``."""
+    # Default order gives an outward normal when the edge's first sample is
+    # inside. When it's outside (``flip`` is True) we swap v1 and v3.
+    a = np.where(flip, v3, v1)
+    b = np.where(flip, v1, v3)
+    return np.stack([v0, a, v2, b], axis=1)
 
 
-def test_sphere_is_watertight():
-    density, spacing, origin = _sphere_density()
-    _, f = surface_nets(density, level=0.5, spacing=spacing, origin=origin)
-    assert is_watertight(f)
+class SurfaceNetsMesher(Mesher):
+    """Class wrapper so surface nets can be swapped in a plugin pipeline."""
 
-
-def test_sphere_bounds_match_radius():
-    density, spacing, origin = _sphere_density(n=41, radius=1.0, extent=2.0)
-    v, _ = surface_nets(density, level=0.5, spacing=spacing, origin=origin)
-    mins, maxs = mesh_bounds(v)
-    # Surface should reach roughly ±1 along each axis (with some padding).
-    assert -1.2 <= mins.min() <= -0.8
-    assert 0.8 <= maxs.max() <= 1.2
-
-
-def test_sphere_winding_points_outward():
-    density, spacing, origin = _sphere_density()
-    v, f = surface_nets(density, level=0.5, spacing=spacing, origin=origin)
-
-    normals = face_normals(v, f)
-    centroids = v[f].mean(axis=1)
-    dots = (normals * centroids).sum(axis=1)   # sphere centered at origin
-
-    # Allow a tiny margin for near-tangent faces at voxel resolution.
-    outward_fraction = (dots > 0).mean()
-    assert outward_fraction > 0.99, (
-        f"only {outward_fraction:.2%} of faces point outward"
-    )
-
-
-# ---------------------------------------------------------------------------
-# Geometry transform
-# ---------------------------------------------------------------------------
-
-
-def test_spacing_and_origin_are_applied():
-    density = np.zeros((3, 3, 3))
-    density[1, 1, 1] = 1.0
-    v, _ = surface_nets(
-        density, level=0.5,
-        spacing=(2.0, 3.0, 4.0),
-        origin=(-10.0, 100.0, 0.5),
-    )
-    # Cell center (i+0.5, j+0.5, k+0.5) in voxel space, scaled then shifted.
-    # Vertex positions lie on the 3 axes at half-spacing intervals.
-    mins, maxs = mesh_bounds(v)
-    assert np.allclose(mins, [-10.0 + 2.0 * 0.5,
-                              100.0 + 3.0 * 0.5,
-                              0.5 + 4.0 * 0.5])
-    assert np.allclose(maxs, [-10.0 + 2.0 * 1.5,
-                              100.0 + 3.0 * 1.5,
-                              0.5 + 4.0 * 1.5])
-
-
-def test_input_types_accepted():
-    density = np.zeros((3, 3, 3))
-    density[1, 1, 1] = 1.0
-    # Lists and tuples both accepted for spacing/origin.
-    v1, f1 = surface_nets(density, 0.5, [1.0, 1.0, 1.0], (0.0, 0.0, 0.0))
-    v2, f2 = surface_nets(density, 0.5, (1.0, 1.0, 1.0), [0.0, 0.0, 0.0])
-    np.testing.assert_array_equal(v1, v2)
-    np.testing.assert_array_equal(f1, f2)
-
-
-# ---------------------------------------------------------------------------
-# Output types
-# ---------------------------------------------------------------------------
-
-
-def test_output_dtypes():
-    density = np.zeros((3, 3, 3))
-    density[1, 1, 1] = 1.0
-    v, f = surface_nets(density, level=0.5)
-    assert v.dtype == np.float64
-    assert f.dtype == np.int64
+    def extract(
+        self,
+        density: np.ndarray,
+        level: float,
+        spacing: tuple[float, float, float],
+        origin: tuple[float, float, float],
+    ) -> tuple[np.ndarray, np.ndarray]:
+        return surface_nets(density, level, spacing, origin)
