@@ -66,12 +66,31 @@ def test_missing_input_raises(tmp_path):
         convert(str(tmp_path / "nope.ply"), str(tmp_path / "out.glb"))
 
 
-def test_bake_mode_not_yet_implemented(tmp_path, dense_cube_cloud):
+def test_bake_mode_produces_textured_glb(tmp_path, dense_cube_cloud):
     positions, colors = dense_cube_cloud
     ply = tmp_path / "cube.ply"
+    glb = tmp_path / "cube.glb"
     write_ply_binary(str(ply), positions, colors)
-    with pytest.raises(PipelineError, match="Bake mode"):
-        convert(str(ply), str(tmp_path / "out.glb"), mode="bake")
+
+    result = convert(
+        str(ply), str(glb),
+        mode="bake",
+        voxel_resolution=16,
+        texture_size=256,
+    )
+
+    assert result == str(glb)
+    assert glb.exists()
+
+    gltf = _validate_glb(glb.read_bytes())
+    assert len(gltf["meshes"]) == 1
+    prim = gltf["meshes"][0]["primitives"][0]
+    
+    # Must have UVs and a texture
+    assert "TEXCOORD_0" in prim["attributes"]
+    assert "COLOR_0" not in prim["attributes"]
+    assert "images" in gltf
+    assert gltf["images"][0]["mimeType"] == "image/png"
 
 
 def test_unknown_mode_raises(tmp_path, dense_cube_cloud):
