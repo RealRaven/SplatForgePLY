@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from splatforgeply import __version__, convert
+from splatforgeply.presets import load_preset
 
 
 def main() -> None:
@@ -18,6 +19,10 @@ def main() -> None:
     parser.add_argument(
         "-o", "--output", type=str, default=None,
         help="Output .glb file (default: same name as input)"
+    )
+    parser.add_argument(
+        "--preset", choices=["fast", "balanced", "high_quality"], default=None,
+        help="Use a quality preset (overrides other flags)"
     )
     parser.add_argument(
         "-m", "--mode", choices=["vertex", "bake"], default="bake",
@@ -49,22 +54,27 @@ def main() -> None:
 
     out_path = Path(args.output) if args.output else in_path.with_suffix(".glb")
 
+    # Load options from preset if provided, otherwise use CLI args
+    if args.preset:
+        options = load_preset(args.preset)
+        print(f"Using preset: {args.preset}")
+    else:
+        options = {
+            "mode": args.mode,
+            "voxel_resolution": args.resolution,
+            "texture_size": args.texture_size,
+            "smooth_sigma": args.smooth,
+        }
+
     print(f"Converting {in_path.name} → {out_path.name}")
-    print(f"  Mode:      {args.mode}")
-    print(f"  Res:       {args.resolution}³")
-    if args.mode == "bake":
-        print(f"  Texture:   {args.texture_size}px")
-    print(f"  Smoothing: {args.smooth}")
+    print(f"  Mode:      {options['mode']}")
+    print(f"  Res:       {options['voxel_resolution']}³")
+    if options['mode'] == "bake":
+        print(f"  Texture:   {options['texture_size']}px")
+    print(f"  Smoothing: {options['smooth_sigma']}")
     
     try:
-        convert(
-            in_path,
-            out_path,
-            mode=args.mode,
-            voxel_resolution=args.resolution,
-            texture_size=args.texture_size,
-            smooth_sigma=args.smooth,
-        )
+        convert(in_path, out_path, **options)
         print(f"\nSuccess! Saved to: {out_path}")
     except Exception as e:
         print(f"\nConversion failed: {e}", file=sys.stderr)
