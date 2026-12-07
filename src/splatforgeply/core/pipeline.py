@@ -12,7 +12,7 @@ import numpy as np
 from splatforgeply.config import ConversionOptions
 from splatforgeply.core.color_transfer import transfer_colors
 from splatforgeply.core.smoother import blur_density
-from splatforgeply.core.transform import rotate_points
+from splatforgeply.core.transform import rotate_points, remove_isolated_points
 from splatforgeply.core.voxelizer import voxelize
 from splatforgeply.exceptions import PipelineError
 from splatforgeply.formats.gltf.writer import write_glb
@@ -46,6 +46,8 @@ def convert(
     positions, colors = read_ply(str(input_path))
     if len(positions) == 0:
         raise PipelineError(f"Input PLY has no vertex data: {input_path}")
+
+    positions, colors = remove_isolated_points(positions, colors)
     
     positions = rotate_points(positions, options.rotation_x, options.rotation_y, options.rotation_z)
 

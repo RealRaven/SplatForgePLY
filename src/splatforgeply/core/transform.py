@@ -80,3 +80,47 @@ def remove_statistical_outliers(
         pass 
 
     return positions, colors # Placeholder, we will do Mesh Island removal instead!
+
+
+def remove_isolated_points(
+    positions: np.ndarray, 
+    colors: np.ndarray, 
+    min_neighbors: int = 5
+) -> tuple[np.ndarray, np.ndarray]:
+    """Remove stray floating noise points from a point cloud.
+    
+    Splat files often have 'ghost' points in the background. This uses a
+    fast voxel-grid density check to drop any point that doesn't have
+    enough neighbors nearby.
+    """
+    if len(positions) == 0:
+        return positions, colors
+
+    # Estimate a sensible voxel size based on the object's bounding box
+    extent = positions.max(axis=0) - positions.min(axis=0)
+    max_dist = float(extent.max())
+    if max_dist == 0:
+        return positions, colors
+
+    # A voxel roughly 0.5% the size of the object
+    voxel_size = max_dist * 0.005
+    mins = positions.min(axis=0)
+
+    # Quantize points into a grid
+    indices = np.floor((positions - mins) / voxel_size).astype(np.int64)
+    
+    # Hash the 3D indices into 1D to use np.unique
+    hash_multi = 1000000
+    flat_indices = (
+        indices[:, 0] * hash_multi * hash_multi +
+        indices[:, 1] * hash_multi +
+        indices[:, 2]
+    )
+
+    unique, counts = np.unique(flat_indices, return_counts=True)
+    
+    # Keep only voxels that have at least `min_neighbors` points
+    valid_voxels = unique[counts >= min_neighbors]
+    mask = np.isin(flat_indices, valid_voxels)
+
+    return positions[mask], colors[mask]
