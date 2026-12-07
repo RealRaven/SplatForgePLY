@@ -53,6 +53,13 @@ class SettingsPanel(ctk.CTkFrame):
         self.level_val = ctk.CTkLabel(parent, text="0.15", text_color=theme.ACCENT_CYAN, font=ctk.CTkFont(weight="bold"))
         self.level_val.pack(anchor="e", padx=10)
 
+        ctk.CTkLabel(parent, text="Mesh Smoothing (Removes Blocks)", text_color=theme.TEXT_MUTED).pack(anchor="w", padx=10, pady=(10, 0))
+        self.mesh_smooth_slider = ctk.CTkSlider(parent, from_=0, to=50, number_of_steps=50, progress_color=theme.ACCENT_PINK, button_color=theme.TEXT_MAIN, command=lambda v: self.mesh_smooth_val.configure(text=f"{int(v)}"))
+        self.mesh_smooth_slider.set(15) # Default to 15 iterations
+        self.mesh_smooth_slider.pack(fill="x", padx=10, pady=(0, 5))
+        self.mesh_smooth_val = ctk.CTkLabel(parent, text="15", text_color=theme.ACCENT_CYAN, font=ctk.CTkFont(weight="bold"))
+        self.mesh_smooth_val.pack(anchor="e", padx=10)
+
     def _build_rotation_tab(self, parent):
         self.rot_sliders = {}
         for axis in ["X", "Y", "Z"]:
@@ -71,6 +78,7 @@ class SettingsPanel(ctk.CTkFrame):
             "texture_size": int(self.tex_slider.get()),
             "smooth_sigma": float(self.smooth_slider.get()),
             "level_fraction": float(self.level_slider.get()),
+            "mesh_smoothing": int(self.mesh_smooth_slider.get()),
             "rotation_x": float(self.rot_sliders["X"].get()),
             "rotation_y": float(self.rot_sliders["Y"].get()),
             "rotation_z": float(self.rot_sliders["Z"].get()),

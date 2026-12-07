@@ -21,7 +21,11 @@ from splatforgeply.formats.ply.reader import read_ply
 from splatforgeply.meshing.surface_nets_mesher import surface_nets
 from splatforgeply.uvwrapping.naive_packer import unwrap
 from splatforgeply.uvwrapping.rasterizer import rasterize
-from splatforgeply.meshing.mesh_utils import compute_vertex_normals, remove_small_islands
+from splatforgeply.meshing.mesh_utils import (
+    compute_vertex_normals, 
+    remove_small_islands, 
+    laplacian_smooth
+)
 
 
 def convert(
@@ -58,14 +62,17 @@ def convert(
         raise PipelineError("Density field is empty — adjust resolution or smoothing")
     
     level = max_density * options.level_fraction
+
     vertices, faces = surface_nets(density, level=level, spacing=spacing, origin=origin)
+    
+    # NEW: Remove floaters
+    vertices, faces = remove_small_islands(vertices, faces)
+
+    # NEW: Smooth the blockiness
+    vertices = laplacian_smooth(vertices, faces, iterations=options.mesh_smoothing)
+    
     if len(vertices) == 0 or len(faces) == 0:
         raise PipelineError("Surface nets produced an empty mesh")
-
-    # Remove floating islands ---
-    vertices, faces = remove_small_islands(vertices, faces)
-    if len(vertices) == 0 or len(faces) == 0:
-        raise PipelineError("Mesh became empty after removing islands")
 
     # 4. Color Transfer
     vertex_colors = transfer_colors(vertices, positions, colors)

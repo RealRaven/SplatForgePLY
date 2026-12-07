@@ -14,6 +14,7 @@ class ConversionOptions:
     texture_size: int = 1024
     smooth_sigma: float = 1.0
     level_fraction: float = 0.15
+    mesh_smoothing: int = 10
     
     rotation_x: float = 0.0
     rotation_y: float = 0.0

@@ -136,3 +136,50 @@ def remove_small_islands(
     new_faces = remap[new_faces]
 
     return new_vertices, new_faces
+
+
+def laplacian_smooth(
+    vertices: np.ndarray, 
+    faces: np.ndarray, 
+    iterations: int = 10, 
+    factor: float = 0.5
+) -> np.ndarray:
+    """Smooth a mesh by iteratively averaging vertex positions with neighbors.
+    
+    This removes the 'blocky' staircase artifacts from voxel-based meshing.
+    """
+    if iterations <= 0 or len(faces) == 0:
+        return vertices
+
+    v = vertices.astype(np.float64).copy()
+    
+    # 1. Build adjacency list (which vertices share an edge)
+    edges = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
+    edges = np.sort(edges, axis=1) # Sort so (a,b) and (b,a) are the same
+    edges = np.unique(edges, axis=0)
+
+    # Create a sparse-like neighbor accumulator
+    neighbor_sum = np.zeros_like(v)
+    neighbor_count = np.zeros(len(v), dtype=np.float64)
+
+    # 2. Iterative smoothing
+    for _ in range(iterations):
+        neighbor_sum.fill(0)
+        neighbor_count.fill(0)
+
+        # Accumulate positions of connected vertices
+        np.add.at(neighbor_sum, edges[:, 0], v[edges[:, 1]])
+        np.add.at(neighbor_sum, edges[:, 1], v[edges[:, 0]])
+        np.add.at(neighbor_count, edges[:, 0], 1)
+        np.add.at(neighbor_count, edges[:, 1], 1)
+
+        # Avoid division by zero
+        neighbor_count[neighbor_count == 0] = 1
+        
+        # Calculate average of neighbors
+        neighbor_avg = neighbor_sum / neighbor_count[:, None]
+
+        # Move the vertex towards the average by `factor`
+        v = v * (1.0 - factor) + neighbor_avg * factor
+
+    return v.astype(np.float32)
