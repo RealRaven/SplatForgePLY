@@ -8,10 +8,10 @@ def textured_material(texture_index: int) -> dict:
     return {
         "pbrMetallicRoughness": {
             "baseColorTexture": {"index": texture_index},
-            "metallicFactor": 0.2,   # Adds reflection
-            "roughnessFactor": 0.3,  # Makes it shiny
+            "metallicFactor": 0.0,
+            "roughnessFactor": 0.9,
         },
-        "doubleSided": False,
+        "doubleSided": True,
     }
 
 
@@ -20,8 +20,8 @@ def vertex_color_material() -> dict:
     return {
         "pbrMetallicRoughness": {
             "baseColorFactor": [1.0, 1.0, 1.0, 1.0],
-            "metallicFactor": 0.2,
-            "roughnessFactor": 0.3,
+            "metallicFactor": 0.0,
+            "roughnessFactor": 0.9,
         },
-        "doubleSided": False,
+        "doubleSided": True,
     }

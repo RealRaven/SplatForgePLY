@@ -31,6 +31,11 @@ class SettingsPanel(ctk.CTkFrame):
         self.tex_val = ctk.CTkLabel(parent, text="1024px", text_color=theme.ACCENT_CYAN, font=ctk.CTkFont(weight="bold"))
         self.tex_val.pack(anchor="e", padx=10)
 
+        self.lighting_var = ctk.BooleanVar(value=False)
+        ctk.CTkCheckBox(parent, text="Bake simple lighting into colors (darkens!)",
+                        variable=self.lighting_var, fg_color=theme.ACCENT_CYAN,
+                        text_color=theme.TEXT_MAIN).pack(anchor="w", padx=10, pady=(15, 5))
+
     def _build_mesh_tab(self, parent):
         ctk.CTkLabel(parent, text="Voxel Resolution", text_color=theme.TEXT_MUTED).pack(anchor="w", padx=10, pady=(10, 0))
         self.res_slider = ctk.CTkSlider(parent, from_=32, to=256, number_of_steps=28, progress_color=theme.ACCENT_PINK, button_color=theme.TEXT_MAIN, command=lambda v: self.res_val.configure(text=f"{int(v)}³"))
@@ -55,7 +60,7 @@ class SettingsPanel(ctk.CTkFrame):
 
         ctk.CTkLabel(parent, text="Mesh Smoothing (Removes Blocks)", text_color=theme.TEXT_MUTED).pack(anchor="w", padx=10, pady=(10, 0))
         self.mesh_smooth_slider = ctk.CTkSlider(parent, from_=0, to=50, number_of_steps=50, progress_color=theme.ACCENT_PINK, button_color=theme.TEXT_MAIN, command=lambda v: self.mesh_smooth_val.configure(text=f"{int(v)}"))
-        self.mesh_smooth_slider.set(15) # Default to 15 iterations
+        self.mesh_smooth_slider.set(15)
         self.mesh_smooth_slider.pack(fill="x", padx=10, pady=(0, 5))
         self.mesh_smooth_val = ctk.CTkLabel(parent, text="15", text_color=theme.ACCENT_CYAN, font=ctk.CTkFont(weight="bold"))
         self.mesh_smooth_val.pack(anchor="e", padx=10)
@@ -82,4 +87,5 @@ class SettingsPanel(ctk.CTkFrame):
             "rotation_x": float(self.rot_sliders["X"].get()),
             "rotation_y": float(self.rot_sliders["Y"].get()),
             "rotation_z": float(self.rot_sliders["Z"].get()),
+            "bake_lighting": bool(self.lighting_var.get()),
         }

@@ -19,3 +19,5 @@ class ConversionOptions:
     rotation_x: float = 0.0
     rotation_y: float = 0.0
     rotation_z: float = 0.0
+    
+    bake_lighting: bool = False

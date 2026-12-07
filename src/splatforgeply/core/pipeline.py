@@ -19,24 +19,21 @@ from splatforgeply.formats.gltf.writer import write_glb
 from splatforgeply.formats.png.encoder import encode_png
 from splatforgeply.formats.ply.reader import read_ply
 from splatforgeply.meshing.surface_nets_mesher import surface_nets
-from splatforgeply.uvwrapping.naive_packer import unwrap
-from splatforgeply.uvwrapping.rasterizer import rasterize
 from splatforgeply.meshing.mesh_utils import (
     compute_vertex_normals, 
     remove_small_islands, 
     laplacian_smooth
 )
+from splatforgeply.uvwrapping.naive_packer import unwrap
+from splatforgeply.uvwrapping.rasterizer import rasterize
 
 
 def convert(
     input_path: str | os.PathLike,
     output_path: str | os.PathLike | None = None,
     **options_overrides: Any,
-) -> tuple[bytes, np.ndarray, np.ndarray]:
-    """Convert a PLY to GLB. Returns (glb_bytes, vertices, faces).
-    
-    If `output_path` is provided, the GLB is also saved to disk.
-    """
+) -> tuple[bytes, np.ndarray, np.ndarray, np.ndarray]:
+    """Convert a PLY to GLB. Returns (glb_bytes, vertices, faces, colors)."""
     input_path = Path(input_path)
     options = ConversionOptions(**options_overrides)
 
@@ -62,43 +59,32 @@ def convert(
         raise PipelineError("Density field is empty — adjust resolution or smoothing")
     
     level = max_density * options.level_fraction
-
     vertices, faces = surface_nets(density, level=level, spacing=spacing, origin=origin)
-    
-    # Remove floaters
-    vertices, faces = remove_small_islands(vertices, faces)
-
-    # Smooth the blockiness
-    vertices = laplacian_smooth(vertices, faces, iterations=options.mesh_smoothing)
     
     if len(vertices) == 0 or len(faces) == 0:
         raise PipelineError("Surface nets produced an empty mesh")
 
+    # Remove floaters and smooth the mesh
+    vertices, faces = remove_small_islands(vertices, faces)
+    vertices = laplacian_smooth(vertices, faces, iterations=options.mesh_smoothing)
+    
+    if len(vertices) == 0 or len(faces) == 0:
+        raise PipelineError("Mesh became empty after cleanup")
+
     # 4. Color Transfer
     vertex_colors = transfer_colors(vertices, positions, colors)
-    
-    # --- Bake Fake Lighting into Colors ---
     normals = compute_vertex_normals(vertices, faces)
-    
-    # Define a light source coming from the top-front-right
-    light_dir = np.array([0.5, -0.5, 0.7])
-    light_dir = light_dir / np.linalg.norm(light_dir)
-    
-    # Calculate how much light hits each vertex (dot product)
-    # We clamp to 0 so the back doesn't get negative light
-    intensity = np.dot(normals, light_dir)
-    intensity = np.clip(intensity, 0.0, 1.0)
-    
-    # Ambient light (shadows) + Direct light (highlights)
-    lighting = 0.3 + 0.7 * intensity
-    
-    # Multiply the colors by the lighting
-    lit_colors = vertex_colors * lighting[:, None]
-    lit_colors = np.clip(lit_colors, 0.0, 1.0) # Ensure they stay valid
-    
-    # Use lit_colors from here on out instead of vertex_colors
-    vertex_colors = lit_colors
-    
+
+    # Optional fake lighting bake
+    if options.bake_lighting:
+        light_dir = np.array([0.5, -0.5, 0.7])
+        light_dir = light_dir / np.linalg.norm(light_dir)
+        intensity = np.dot(normals, light_dir)
+        intensity = np.clip(intensity, 0.0, 1.0)
+        lighting = 0.3 + 0.7 * intensity
+        vertex_colors = vertex_colors * lighting[:, None]
+        vertex_colors = np.clip(vertex_colors, 0.0, 1.0)
+
     # 5. Export to Memory (BytesIO)
     buffer = io.BytesIO()
     
@@ -111,8 +97,6 @@ def convert(
     else:
         unwelded_verts = vertices[faces.reshape(-1)]
         unwelded_colors = vertex_colors[faces.reshape(-1)]
-        
-        # Must also unweld normals to match the new vertex order!
         unwelded_normals = normals[faces.reshape(-1)] 
         
         uvs, new_faces = unwrap(faces)
@@ -129,14 +113,10 @@ def convert(
     glb_bytes = buffer.getvalue()
 
     # 6. Optional Disk Save
-    # ... rest of the file ...
-
-    # 6. Optional Disk Save
     if output_path is not None:
         output_path = Path(output_path)
         output_path.parent.mkdir(parents=True, exist_ok=True)
         with open(output_path, "wb") as f:
             f.write(glb_bytes)
 
-    # Return vertex_colors as the 4th element
     return glb_bytes, vertices, faces, vertex_colors
