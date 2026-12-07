@@ -65,10 +65,10 @@ def convert(
 
     vertices, faces = surface_nets(density, level=level, spacing=spacing, origin=origin)
     
-    # NEW: Remove floaters
+    # Remove floaters
     vertices, faces = remove_small_islands(vertices, faces)
 
-    # NEW: Smooth the blockiness
+    # Smooth the blockiness
     vertices = laplacian_smooth(vertices, faces, iterations=options.mesh_smoothing)
     
     if len(vertices) == 0 or len(faces) == 0:
@@ -76,8 +76,29 @@ def convert(
 
     # 4. Color Transfer
     vertex_colors = transfer_colors(vertices, positions, colors)
+    
+    # --- Bake Fake Lighting into Colors ---
     normals = compute_vertex_normals(vertices, faces)
-
+    
+    # Define a light source coming from the top-front-right
+    light_dir = np.array([0.5, -0.5, 0.7])
+    light_dir = light_dir / np.linalg.norm(light_dir)
+    
+    # Calculate how much light hits each vertex (dot product)
+    # We clamp to 0 so the back doesn't get negative light
+    intensity = np.dot(normals, light_dir)
+    intensity = np.clip(intensity, 0.0, 1.0)
+    
+    # Ambient light (shadows) + Direct light (highlights)
+    lighting = 0.3 + 0.7 * intensity
+    
+    # Multiply the colors by the lighting
+    lit_colors = vertex_colors * lighting[:, None]
+    lit_colors = np.clip(lit_colors, 0.0, 1.0) # Ensure they stay valid
+    
+    # Use lit_colors from here on out instead of vertex_colors
+    vertex_colors = lit_colors
+    
     # 5. Export to Memory (BytesIO)
     buffer = io.BytesIO()
     
