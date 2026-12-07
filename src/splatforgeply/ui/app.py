@@ -10,6 +10,7 @@ from splatforgeply.ui import theme
 from splatforgeply.ui.widgets.drop_zone import DropZone
 from splatforgeply.ui.widgets.settings import SettingsPanel
 from splatforgeply.ui.widgets.preview import PreviewCanvas
+from splatforgeply.core.autotune import auto_tune
 
 ctk.set_appearance_mode("Dark")
 
@@ -19,8 +20,10 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         self.TkdndVersion = TkinterDnD._require(self)
 
         self.title("SplatForgePLY Dashboard")
-        self.geometry("1920x1080")
-        self.resizable(False, False)
+        # Set default size but allow resizing so it fits any screen
+        self.geometry("1200x800")
+        self.minsize(1024, 700)
+        self.resizable(True, True)
         self.configure(fg_color=theme.BG_COLOR)
 
         self.input_path: Path | None = None
@@ -60,18 +63,80 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         # Bottom Actions
         action_frame = ctk.CTkFrame(self, fg_color="transparent")
         action_frame.grid(row=2, column=0, columnspan=2, padx=30, pady=(10, 20), sticky="ew")
+        
+        # 3 Columns for 3 Buttons
         action_frame.grid_columnconfigure(0, weight=1)
         action_frame.grid_columnconfigure(1, weight=1)
+        action_frame.grid_columnconfigure(2, weight=1)
 
-        self.btn_convert = ctk.CTkButton(action_frame, text="GENERATE PREVIEW", height=50, font=ctk.CTkFont(size=16, weight="bold"), fg_color=theme.ACCENT_PURPLE, hover_color="#5a00cc", command=self._generate)
-        self.btn_convert.grid(row=0, column=0, padx=(0, 10), sticky="ew")
+        self.btn_autotune = ctk.CTkButton(
+            action_frame, text="✨ AUTO-TUNE (AI)", height=50, 
+            font=ctk.CTkFont(size=16, weight="bold"), 
+            fg_color=theme.ACCENT_CYAN, hover_color="#00b3cc", 
+            text_color="#000000", command=self._auto_tune
+        )
+        self.btn_autotune.grid(row=0, column=0, padx=(0, 10), sticky="ew")
 
-        self.btn_save = ctk.CTkButton(action_frame, text="SAVE GLB TO DISK", height=50, font=ctk.CTkFont(size=16, weight="bold"), fg_color=theme.ACCENT_PINK, hover_color="#cc0066", state="disabled", command=self._save)
-        self.btn_save.grid(row=0, column=1, padx=(10, 0), sticky="ew")
+        self.btn_convert = ctk.CTkButton(
+            action_frame, text="GENERATE PREVIEW", height=50, 
+            font=ctk.CTkFont(size=16, weight="bold"), 
+            fg_color=theme.ACCENT_PURPLE, hover_color="#5a00cc", 
+            command=self._generate
+        )
+        self.btn_convert.grid(row=0, column=1, padx=(10, 10), sticky="ew")
+
+        self.btn_save = ctk.CTkButton(
+            action_frame, text="SAVE GLB TO DISK", height=50, 
+            font=ctk.CTkFont(size=16, weight="bold"), 
+            fg_color=theme.ACCENT_PINK, hover_color="#cc0066", 
+            state="disabled", command=self._save
+        )
+        self.btn_save.grid(row=0, column=2, padx=(10, 0), sticky="ew")
 
     def _on_file_selected(self, path: Path):
         self.input_path = path
         self.btn_save.configure(state="disabled") # Reset save button for new file
+
+    def _auto_tune(self):
+        """Run the AI optimization loop to find the best settings."""
+        if self.is_busy or not self.input_path:
+            return
+        
+        self.is_busy = True
+        self.btn_autotune.configure(state="disabled", text="🤖 THINKING...")
+        self.btn_convert.configure(state="disabled")
+        self.btn_save.configure(state="disabled")
+        self.status_lbl.configure(text="● Auto-tuning parameters...", text_color=theme.ACCENT_PINK)
+
+        def worker():
+            try:
+                # Run the AI loop
+                best_params = auto_tune(str(self.input_path))
+                self.after(0, self._on_autotune_success, best_params)
+            except Exception as e:
+                self.after(0, self._on_error, str(e))
+                self.after(0, lambda: self.btn_autotune.configure(state="normal", text="✨ AUTO-TUNE (AI)"))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_autotune_success(self, best_params):
+        """Update the UI sliders with the AI's findings, then generate."""
+        # Update sliders to match the AI's findings
+        self.settings.res_slider.set(best_params.get("voxel_resolution", 128))
+        self.settings.res_val.configure(text=f"{int(best_params.get('voxel_resolution', 128))}³")
+        
+        self.settings.level_slider.set(best_params.get("level_fraction", 0.15))
+        self.settings.level_val.configure(text=f"{best_params.get('level_fraction', 0.15):.2f}")
+        
+        self.settings.mesh_smooth_slider.set(best_params.get("mesh_smoothing", 10))
+        self.settings.mesh_smooth_val.configure(text=f"{int(best_params.get('mesh_smoothing', 10))}")
+
+        self.btn_autotune.configure(state="normal", text="✨ AUTO-TUNE (AI)")
+        self.status_lbl.configure(text="● AI Tuning Complete! Generating...", text_color=theme.ACCENT_CYAN)
+        
+        # Trigger generation automatically with the new settings
+        self.is_busy = False 
+        self._generate()
 
     def _generate(self):
         if self.is_busy or not self.input_path:
@@ -79,6 +144,7 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         
         self.is_busy = True
         self.btn_convert.configure(state="disabled", text="PROCESSING...")
+        self.btn_autotune.configure(state="disabled")
         self.btn_save.configure(state="disabled")
         self.status_lbl.configure(text="● Generating...", text_color=theme.ACCENT_PINK)
 
@@ -86,7 +152,6 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
 
         def worker():
             try:
-                # Now expects 4 values
                 glb_bytes, verts, faces, colors = convert(self.input_path, output_path=None, **opts)
                 self.after(0, self._on_success, glb_bytes, verts, faces, colors)
             except Exception as e:
@@ -98,6 +163,7 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         self.is_busy = False
         self.glb_bytes = glb_bytes
         self.btn_convert.configure(state="normal", text="REGENERATE PREVIEW")
+        self.btn_autotune.configure(state="normal")
         self.btn_save.configure(state="normal")
         self.status_lbl.configure(text="● Preview Ready", text_color=theme.ACCENT_CYAN)
         
@@ -107,6 +173,7 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
     def _on_error(self, msg):
         self.is_busy = False
         self.btn_convert.configure(state="normal", text="GENERATE PREVIEW")
+        self.btn_autotune.configure(state="normal", text="✨ AUTO-TUNE (AI)")
         self.status_lbl.configure(text="● Error Occurred", text_color="#FF3B30")
         messagebox.showerror("Generation Failed", msg)
 
