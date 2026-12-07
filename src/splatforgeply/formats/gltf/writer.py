@@ -179,6 +179,7 @@ def write_glb(
 
     gltf: dict = {
         "asset": {"version": "2.0", "generator": "SplatForgePLY"},
+        "extensionsUsed": ["KHR_materials_unlit"],
         "scene": 0,
         "scenes": [{"nodes": [0]}],
         "nodes": [{"mesh": 0}],
