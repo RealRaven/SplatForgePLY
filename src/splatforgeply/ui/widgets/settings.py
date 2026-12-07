@@ -32,21 +32,26 @@ class SettingsPanel(ctk.CTkFrame):
         self.tex_val.pack(anchor="e", padx=10)
 
     def _build_mesh_tab(self, parent):
-        # Voxel Resolution
         ctk.CTkLabel(parent, text="Voxel Resolution", text_color=theme.TEXT_MUTED).pack(anchor="w", padx=10, pady=(10, 0))
         self.res_slider = ctk.CTkSlider(parent, from_=32, to=256, number_of_steps=28, progress_color=theme.ACCENT_PINK, button_color=theme.TEXT_MAIN, command=lambda v: self.res_val.configure(text=f"{int(v)}³"))
-        self.res_slider.set(192)  # Changed from 128 to 192
+        self.res_slider.set(128)
         self.res_slider.pack(fill="x", padx=10, pady=(0, 5))
-        self.res_val = ctk.CTkLabel(parent, text="192³", text_color=theme.ACCENT_CYAN, font=ctk.CTkFont(weight="bold")) # Changed text
+        self.res_val = ctk.CTkLabel(parent, text="128³", text_color=theme.ACCENT_CYAN, font=ctk.CTkFont(weight="bold"))
         self.res_val.pack(anchor="e", padx=10)
 
-        # Smoothing Sigma
-        ctk.CTkLabel(parent, text="Smoothing Sigma", text_color=theme.TEXT_MUTED).pack(anchor="w", padx=10, pady=(10, 0))
+        ctk.CTkLabel(parent, text="Smoothing Sigma (Fixes Holes)", text_color=theme.TEXT_MUTED).pack(anchor="w", padx=10, pady=(10, 0))
         self.smooth_slider = ctk.CTkSlider(parent, from_=0.0, to=3.0, number_of_steps=30, progress_color=theme.ACCENT_PINK, button_color=theme.TEXT_MAIN, command=lambda v: self.smooth_val.configure(text=f"{v:.1f}"))
-        self.smooth_slider.set(1.2) # Changed from 1.0
+        self.smooth_slider.set(1.0)
         self.smooth_slider.pack(fill="x", padx=10, pady=(0, 5))
-        self.smooth_val = ctk.CTkLabel(parent, text="1.2", text_color=theme.ACCENT_CYAN, font=ctk.CTkFont(weight="bold")) # Changed text
+        self.smooth_val = ctk.CTkLabel(parent, text="1.0", text_color=theme.ACCENT_CYAN, font=ctk.CTkFont(weight="bold"))
         self.smooth_val.pack(anchor="e", padx=10)
+
+        ctk.CTkLabel(parent, text="Surface Level (Fixes Thickness)", text_color=theme.TEXT_MUTED).pack(anchor="w", padx=10, pady=(10, 0))
+        self.level_slider = ctk.CTkSlider(parent, from_=0.05, to=0.5, number_of_steps=45, progress_color=theme.ACCENT_PINK, button_color=theme.TEXT_MAIN, command=lambda v: self.level_val.configure(text=f"{v:.2f}"))
+        self.level_slider.set(0.15)
+        self.level_slider.pack(fill="x", padx=10, pady=(0, 5))
+        self.level_val = ctk.CTkLabel(parent, text="0.15", text_color=theme.ACCENT_CYAN, font=ctk.CTkFont(weight="bold"))
+        self.level_val.pack(anchor="e", padx=10)
 
     def _build_rotation_tab(self, parent):
         self.rot_sliders = {}
@@ -65,6 +70,7 @@ class SettingsPanel(ctk.CTkFrame):
             "voxel_resolution": int(self.res_slider.get()),
             "texture_size": int(self.tex_slider.get()),
             "smooth_sigma": float(self.smooth_slider.get()),
+            "level_fraction": float(self.level_slider.get()),
             "rotation_x": float(self.rot_sliders["X"].get()),
             "rotation_y": float(self.rot_sliders["Y"].get()),
             "rotation_z": float(self.rot_sliders["Z"].get()),
