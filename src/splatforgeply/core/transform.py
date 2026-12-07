@@ -85,7 +85,7 @@ def remove_statistical_outliers(
 def remove_isolated_points(
     positions: np.ndarray, 
     colors: np.ndarray, 
-    min_neighbors: int = 5
+    min_neighbors: int = 2
 ) -> tuple[np.ndarray, np.ndarray]:
     """Remove stray floating noise points from a point cloud.
     
