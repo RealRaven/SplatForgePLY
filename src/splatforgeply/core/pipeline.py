@@ -1,4 +1,4 @@
-"""End-to-end PLY → GLB conversion pipeline."""
+"""End-to-end PLY to GLB conversion pipeline."""
 
 from __future__ import annotations
 
@@ -10,21 +10,22 @@ from typing import Any
 import numpy as np
 
 from splatforgeply.config import ConversionOptions
-from splatforgeply.core.color_transfer import transfer_colors
+from splatforgeply.core.color_transfer import transfer_gaussian_colors
 from splatforgeply.core.smoother import blur_density
-from splatforgeply.core.transform import rotate_points, remove_isolated_points
-from splatforgeply.core.voxelizer import voxelize
+from splatforgeply.core.transform import rotate_gaussians, validate_gaussians
+from splatforgeply.core.voxelizer import voxelize, voxelize_gaussians
 from splatforgeply.exceptions import PipelineError
 from splatforgeply.formats.gltf.writer import write_glb
 from splatforgeply.formats.png.encoder import encode_png
-from splatforgeply.formats.ply.reader import read_ply
-from splatforgeply.meshing.surface_nets_mesher import surface_nets
+from splatforgeply.formats.ply.reader import read_gaussians
 from splatforgeply.meshing.mesh_utils import (
-    compute_vertex_normals, 
-    remove_small_islands, 
+    compute_vertex_normals,
+    remove_degenerate_faces,
     remove_outlier_triangles,
-    laplacian_smooth
+    remove_small_islands,
+    taubin_smooth,
 )
+from splatforgeply.meshing.surface_nets_mesher import surface_nets
 from splatforgeply.uvwrapping.naive_packer import unwrap
 from splatforgeply.uvwrapping.rasterizer import rasterize
 
@@ -34,7 +35,11 @@ def convert(
     output_path: str | os.PathLike | None = None,
     **options_overrides: Any,
 ) -> tuple[bytes, np.ndarray, np.ndarray, np.ndarray]:
-    """Convert a PLY to GLB. Returns (glb_bytes, vertices, faces, colors)."""
+    """Convert a PLY to GLB.
+
+    Vertex-color mode remains the default and never enters the texture-baking
+    branch.
+    """
     input_path = Path(input_path)
     options = ConversionOptions(**options_overrides)
 
@@ -43,84 +48,137 @@ def convert(
     if options.mode not in ("vertex", "bake"):
         raise PipelineError(f"Unknown mode: {options.mode!r}")
 
-    # 1. Read & Rotate
-    positions, colors = read_ply(str(input_path))
-    if len(positions) == 0:
-        raise PipelineError(f"Input PLY has no vertex data: {input_path}")
+    gaussians = validate_gaussians(read_gaussians(str(input_path)))
+    gaussians = rotate_gaussians(
+        gaussians,
+        options.rotation_x,
+        options.rotation_y,
+        options.rotation_z,
+    )
 
-    positions, colors = remove_isolated_points(positions, colors)
-    
-    positions = rotate_points(positions, options.rotation_x, options.rotation_y, options.rotation_z)
+    if gaussians.has_gaussian_attributes:
+        density, origin, spacing = voxelize_gaussians(
+            gaussians,
+            resolution=options.voxel_resolution,
+            support_sigma=options.support_sigma,
+        )
+    else:
+        # Ordinary position/color PLYs do not carry covariance information.
+        # Retain the point-count voxelizer as a compatibility path.
+        density, origin, spacing = voxelize(
+            gaussians.positions,
+            resolution=options.voxel_resolution,
+        )
 
-    # 2. Voxelize & Smooth
-    density, origin, spacing = voxelize(positions, resolution=options.voxel_resolution)
-    density = blur_density(density, sigma=options.smooth_sigma)
+    # Gaussian reconstruction is already naturally smooth. The GUI exposes
+    # this as optional minor volume smoothing; the default is zero.
+    if options.smooth_sigma > 0.0:
+        density = blur_density(density, sigma=options.smooth_sigma).astype(np.float32)
 
-    # 3. Mesh
-    max_density = float(density.max())
-    if max_density <= 0:
-        raise PipelineError("Density field is empty — adjust resolution or smoothing")
-    
-    level = max_density * options.level_fraction
-    vertices, faces = surface_nets(density, level=level, spacing=spacing, origin=origin)
-    
+    if gaussians.has_gaussian_attributes or options.level_fraction is None:
+        level = float(np.clip(options.opacity_threshold, 0.0, 1.0))
+    else:
+        maximum_density = float(np.max(density))
+        if maximum_density <= 0.0:
+            raise PipelineError(
+                "Density field is empty — adjust resolution or threshold"
+            )
+        level = maximum_density * float(options.level_fraction)
+
+    vertices, faces = surface_nets(
+        density,
+        level=level,
+        spacing=spacing,
+        origin=origin,
+        interpolate=True,
+    )
+
     if len(vertices) == 0 or len(faces) == 0:
-        raise PipelineError("Surface nets produced an empty mesh")
+        raise PipelineError("Surface extraction produced an empty mesh")
 
-    # Remove floaters and smooth the mesh
-    vertices, faces = remove_small_islands(vertices, faces)
+    vertices, faces = remove_small_islands(
+        vertices,
+        faces,
+        min_face_ratio=options.min_face_ratio,
+    )
     vertices, faces = remove_outlier_triangles(vertices, faces)
-    vertices = laplacian_smooth(vertices, faces, iterations=options.mesh_smoothing)
-    
+    vertices, faces = remove_degenerate_faces(vertices, faces)
+
     if len(vertices) == 0 or len(faces) == 0:
         raise PipelineError("Mesh became empty after cleanup")
 
-    # 4. Color Transfer
-    vertex_colors = transfer_colors(vertices, positions, colors)
-    normals = compute_vertex_normals(vertices, faces)
+    # Mild shape-preserving smoothing by default; zero disables smoothing.
+    if options.mesh_smoothing > 0:
+        vertices = taubin_smooth(
+            vertices,
+            faces,
+            iterations=options.mesh_smoothing,
+        )
 
-    # Optional fake lighting bake
-    if options.bake_lighting:
-        light_dir = np.array([0.5, -0.5, 0.7])
-        light_dir = light_dir / np.linalg.norm(light_dir)
-        intensity = np.dot(normals, light_dir)
-        intensity = np.clip(intensity, 0.0, 1.0)
-        lighting = 0.3 + 0.7 * intensity
-        vertex_colors = vertex_colors * lighting[:, None]
-        vertex_colors = np.clip(vertex_colors, 0.0, 1.0)
-
-    # 5. Export to Memory (BytesIO)
-    buffer = io.BytesIO()
-    
-    if options.mode == "vertex":
-        write_glb(
-            buffer, vertices, faces, 
-            normals=normals, 
-            vertex_colors=vertex_colors
+    if gaussians.has_gaussian_attributes:
+        vertex_colors = transfer_gaussian_colors(
+            vertices,
+            gaussians,
+            support_sigma=options.support_sigma,
         )
     else:
-        unwelded_verts = vertices[faces.reshape(-1)]
-        unwelded_colors = vertex_colors[faces.reshape(-1)]
-        unwelded_normals = normals[faces.reshape(-1)] 
-        
-        uvs, new_faces = unwrap(faces)
-        atlas = rasterize(uvs, new_faces, unwelded_colors, options.texture_size)
-        png_bytes = encode_png(atlas)
-        
-        write_glb(
-            buffer, unwelded_verts, new_faces, 
-            normals=unwelded_normals, 
-            uvs=uvs, 
-            texture_png=png_bytes
+        from splatforgeply.core.color_transfer import transfer_colors
+
+        vertex_colors = transfer_colors(
+            vertices,
+            gaussians.positions,
+            gaussians.colors,
         )
-    
+
+    normals = compute_vertex_normals(vertices, faces)
+
+    if options.bake_lighting:
+        light_direction = np.array([0.5, -0.5, 0.7], dtype=np.float64)
+        light_direction /= np.linalg.norm(light_direction)
+        intensity = np.clip(normals @ light_direction, 0.0, 1.0)
+        lighting = 0.3 + 0.7 * intensity
+        vertex_colors = np.clip(
+            vertex_colors * lighting[:, None], 0.0, 1.0
+        ).astype(np.float32)
+
+    buffer = io.BytesIO()
+
+    if options.mode == "vertex":
+        write_glb(
+            buffer,
+            vertices,
+            faces,
+            normals=normals,
+            vertex_colors=vertex_colors,
+        )
+    else:
+        unwelded_vertices = vertices[faces.reshape(-1)]
+        unwelded_colors = vertex_colors[faces.reshape(-1)]
+        unwelded_normals = normals[faces.reshape(-1)]
+
+        uvs, texture_faces = unwrap(faces)
+        atlas = rasterize(
+            uvs,
+            texture_faces,
+            unwelded_colors,
+            options.texture_size,
+        )
+        png_bytes = encode_png(atlas)
+
+        write_glb(
+            buffer,
+            unwelded_vertices,
+            texture_faces,
+            normals=unwelded_normals,
+            uvs=uvs,
+            texture_png=png_bytes,
+        )
+
     glb_bytes = buffer.getvalue()
 
-    # 6. Optional Disk Save
     if output_path is not None:
         output_path = Path(output_path)
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        with open(output_path, "wb") as f:
-            f.write(glb_bytes)
+        output_path.write_bytes(glb_bytes)
 
     return glb_bytes, vertices, faces, vertex_colors
