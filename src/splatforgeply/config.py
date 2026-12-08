@@ -21,3 +21,4 @@ class ConversionOptions:
     rotation_z: float = 0.0
     
     bake_lighting: bool = False
+    device: str = "auto"

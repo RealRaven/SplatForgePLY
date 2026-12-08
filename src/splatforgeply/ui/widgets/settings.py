@@ -24,6 +24,15 @@ class SettingsPanel(ctk.CTkFrame):
         ctk.CTkRadioButton(parent, text="Baked Texture (Standard GLB)", variable=self.mode_var, value="bake", fg_color=theme.ACCENT_CYAN, hover_color=theme.ACCENT_CYAN, text_color=theme.TEXT_MAIN).pack(anchor="w", padx=10, pady=5)
         ctk.CTkRadioButton(parent, text="Vertex Colors (Lightweight)", variable=self.mode_var, value="vertex", fg_color=theme.ACCENT_CYAN, hover_color=theme.ACCENT_CYAN, text_color=theme.TEXT_MAIN).pack(anchor="w", padx=10, pady=5)
         
+        # --- Compute Device ---
+        ctk.CTkLabel(parent, text="Compute Device", text_color=theme.TEXT_MUTED).pack(anchor="w", padx=10, pady=(15, 0))
+        self.device_var = ctk.StringVar(value="Auto")
+        ctk.CTkOptionMenu(
+            parent, values=["Auto", "CPU", "GPU"], variable=self.device_var,
+            fg_color=theme.ACCENT_PURPLE, button_color=theme.ACCENT_PINK,
+            button_hover_color="#cc0066", text_color=theme.TEXT_MAIN
+        ).pack(fill="x", padx=10, pady=(5, 15))
+
         ctk.CTkLabel(parent, text="Texture Size", text_color=theme.TEXT_MUTED).pack(anchor="w", padx=10, pady=(15, 0))
         self.tex_slider = ctk.CTkSlider(parent, from_=256, to=4096, number_of_steps=15, progress_color=theme.ACCENT_PINK, button_color=theme.TEXT_MAIN, command=lambda v: self.tex_val.configure(text=f"{int(v)}px"))
         self.tex_slider.set(1024)
