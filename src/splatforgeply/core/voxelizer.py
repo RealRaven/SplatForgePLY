@@ -73,5 +73,13 @@ def voxelize(
     counts = np.bincount(flat, minlength=resolution ** 3)
     density = counts.reshape(resolution, resolution, resolution).astype(np.float32)
 
+    # --- Auto-cap the bottom ---
+    # If the bottom 2 layers have very low density (scanner missed the bottom),
+    # we artificially inject a tiny bit of density to force the mesher to close it.
+    bottom_density = density[:, :, 0].max()
+    if bottom_density < (density.max() * 0.05):
+        density[:, :, 0] += 1.0
+    # --------------------------------
+
     spacing = np.array([spacing_scalar] * 3, dtype=np.float64)
     return density, origin, spacing
