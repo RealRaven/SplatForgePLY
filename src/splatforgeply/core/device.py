@@ -22,7 +22,7 @@ def get_xp(device: str = "auto"):
         if not HAS_CUPY:
             raise ImportError(
                 "GPU selected but CuPy is not installed. "
-                "Please run `pip install cupy-cuda11x` or `cupy-cuda12x`."
+                "For CUDA 13.x, run: pip install cupy-cuda13x"
             )
         return cp
     

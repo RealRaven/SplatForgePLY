@@ -57,6 +57,17 @@ pip install splatforgeply[dnd]   # native OS drag & drop in the GUI
 pip install splatforgeply[dev]   # pytest, ruff, mypy, build tools
 ```
 
+### 📦 1. Install CuPy (Optional)
+
+```bash
+# For CUDA 13.x
+pip install cupy-cuda13x
+# For CUDA 12.x
+pip install cupy-cuda12x
+# OR for CUDA 11.x
+pip install cupy-cuda11x
+```
+
 ---
 
 ## 🖥️ Quick Start
