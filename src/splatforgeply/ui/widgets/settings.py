@@ -192,7 +192,7 @@ class SettingsPanel(ctk.CTkFrame):
             button_color=theme.TEXT_MAIN,
             command=lambda value: self.mesh_smooth_val.configure(text=f"{int(value)}"),
         )
-        self.mesh_smooth_slider.set(1)
+        self.mesh_smooth_slider.set(10)
         self.mesh_smooth_slider.pack(fill="x", padx=10, pady=(0, 5))
         self.mesh_smooth_val = ctk.CTkLabel(
             parent,

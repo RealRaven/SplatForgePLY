@@ -120,8 +120,8 @@ def voxelize_gaussians(
     )
     axis_extent = support_sigma * np.sqrt(np.maximum(axis_variance, 0.0))
 
-    mins = positions.min(axis=0) - axis_extent.min(axis=0) - padding
-    maxs = positions.max(axis=0) + axis_extent.max(axis=0) + padding
+    mins = np.min(positions - axis_extent, axis=0) - padding
+    maxs = np.max(positions + axis_extent, axis=0) + padding
     side = float(np.max(maxs - mins))
     if not np.isfinite(side) or side <= 0.0:
         raise PipelineError("Gaussian volume has no finite extent")
