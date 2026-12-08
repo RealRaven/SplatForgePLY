@@ -61,7 +61,7 @@ def main() -> None:
     parser.add_argument(
         "-r", "--resolution",
         type=int,
-        default=384,
+        default=984,
         help="Voxel resolution (higher = more detail)",
     )
     parser.add_argument(

@@ -114,17 +114,17 @@ class SettingsPanel(ctk.CTkFrame):
         self.res_slider = ctk.CTkSlider(
             parent,
             from_=64,
-            to=384,
+            to=984,
             number_of_steps=5,
             progress_color=theme.ACCENT_PINK,
             button_color=theme.TEXT_MAIN,
             command=lambda value: self.res_val.configure(text=f"{int(value)}³"),
         )
-        self.res_slider.set(384)
+        self.res_slider.set(984)
         self.res_slider.pack(fill="x", padx=10, pady=(0, 5))
         self.res_val = ctk.CTkLabel(
             parent,
-            text="384³",
+            text="984³",
             text_color=theme.ACCENT_CYAN,
             font=ctk.CTkFont(weight="bold"),
         )
@@ -186,7 +186,7 @@ class SettingsPanel(ctk.CTkFrame):
         self.mesh_smooth_slider = ctk.CTkSlider(
             parent,
             from_=0,
-            to=50,
+            to=500,
             number_of_steps=50,
             progress_color=theme.ACCENT_PINK,
             button_color=theme.TEXT_MAIN,

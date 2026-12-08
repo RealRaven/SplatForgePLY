@@ -222,29 +222,59 @@ def laplacian_smooth(
 
 
 def taubin_smooth(
-    vertices: np.ndarray,
-    faces: np.ndarray,
-    iterations: int = 1,
-    lambda_factor: float = 0.50,
-    mu_factor: float = -0.53,
+    vertices: np.ndarray, 
+    faces: np.ndarray, 
+    iterations: int = 10
 ) -> np.ndarray:
-    """Taubin smoothing: shrink, then inflate, approximately preserving volume."""
+    """Shape-preserving smoothing using Taubin's lambda/mu algorithm.
+    
+    Alternates a positive Laplacian step (shrinking) with a negative
+    Laplacian step (expanding) to smooth the mesh without losing volume.
+    """
     if iterations <= 0 or len(faces) == 0:
         return vertices
 
-    lambda_factor = float(np.clip(lambda_factor, 0.0, 1.0))
-    mu_factor = float(np.clip(mu_factor, -1.0, 0.0))
-    current = np.asarray(vertices, dtype=np.float64).copy()
-    edges = _edge_arrays(np.asarray(faces, dtype=np.int64))
+    v = vertices.astype(np.float64).copy()
+    
+    # 1. Build adjacency list
+    edges = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
+    edges = np.sort(edges, axis=1)
+    edges = np.unique(edges, axis=0)
 
+    neighbor_sum = np.zeros_like(v)
+    neighbor_count = np.zeros(len(v), dtype=np.float64)
+
+    # Taubin parameters (standard values)
+    lam = 0.5
+    mu = -0.53
+
+    # 2. Iterative smoothing
     for _ in range(iterations):
-        average, _ = _neighbor_average(current, edges)
-        current = current * (1.0 - lambda_factor) + average * lambda_factor
+        # --- Step A: Lambda (Shrink) ---
+        neighbor_sum.fill(0)
+        neighbor_count.fill(0)
+        np.add.at(neighbor_sum, edges[:, 0], v[edges[:, 1]])
+        np.add.at(neighbor_sum, edges[:, 1], v[edges[:, 0]])
+        np.add.at(neighbor_count, edges[:, 0], 1)
+        np.add.at(neighbor_count, edges[:, 1], 1)
+        neighbor_count[neighbor_count == 0] = 1
+        
+        neighbor_avg = neighbor_sum / neighbor_count[:, None]
+        v = v + lam * (neighbor_avg - v)
 
-        average, _ = _neighbor_average(current, edges)
-        current = current * (1.0 - mu_factor) + average * mu_factor
+        # --- Step B: Mu (Expand) ---
+        neighbor_sum.fill(0)
+        neighbor_count.fill(0)
+        np.add.at(neighbor_sum, edges[:, 0], v[edges[:, 1]])
+        np.add.at(neighbor_sum, edges[:, 1], v[edges[:, 0]])
+        np.add.at(neighbor_count, edges[:, 0], 1)
+        np.add.at(neighbor_count, edges[:, 1], 1)
+        neighbor_count[neighbor_count == 0] = 1
+        
+        neighbor_avg = neighbor_sum / neighbor_count[:, None]
+        v = v + mu * (neighbor_avg - v)
 
-    return current.astype(np.float32)
+    return v.astype(np.float32)
 
 
 def remove_degenerate_faces(

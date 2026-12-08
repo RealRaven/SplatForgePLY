@@ -14,7 +14,7 @@ class ConversionOptions:
     texture_size: int = 1024
 
     # Gaussian-aware reconstruction
-    voxel_resolution: int = 384
+    voxel_resolution: int = 984
     support_sigma: float = 3.0
     opacity_threshold: float = 0.05
     smooth_sigma: float = 0.0
