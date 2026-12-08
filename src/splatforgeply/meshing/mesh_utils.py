@@ -147,3 +147,42 @@ def laplacian_smooth(
         v = v * (1.0 - factor) + neighbor_avg * factor
 
     return v.astype(np.float32)
+
+
+def remove_outlier_triangles(
+    vertices: np.ndarray, 
+    faces: np.ndarray, 
+    max_edge_ratio: float = 0.1
+) -> tuple[np.ndarray, np.ndarray]:
+    """Remove giant stray triangles caused by distant noise points."""
+    if len(faces) == 0:
+        return vertices, faces
+
+    # Find the maximum distance in the bounding box
+    extent = vertices.max(axis=0) - vertices.min(axis=0)
+    max_dist = float(extent.max())
+    if max_dist == 0:
+        return vertices, faces
+
+    # A triangle is an outlier if any of its edges is longer than 10% of the model
+    max_allowed_edge = max_dist * max_edge_ratio
+
+    v0 = vertices[faces[:, 0]]
+    v1 = vertices[faces[:, 1]]
+    v2 = vertices[faces[:, 2]]
+
+    edge1 = np.linalg.norm(v1 - v0, axis=1)
+    edge2 = np.linalg.norm(v2 - v1, axis=1)
+    edge3 = np.linalg.norm(v0 - v2, axis=1)
+
+    # Keep faces where ALL edges are small
+    valid_mask = (edge1 < max_allowed_edge) & (edge2 < max_allowed_edge) & (edge3 < max_allowed_edge)
+    
+    new_faces = faces[valid_mask]
+    
+    # Clean up unused vertices
+    used_verts = np.unique(new_faces)
+    remap = np.full(len(vertices), -1, dtype=np.int64)
+    remap[used_verts] = np.arange(len(used_verts))
+    
+    return vertices[used_verts], remap[new_faces]

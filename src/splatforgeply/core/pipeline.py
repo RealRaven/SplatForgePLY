@@ -22,6 +22,7 @@ from splatforgeply.meshing.surface_nets_mesher import surface_nets
 from splatforgeply.meshing.mesh_utils import (
     compute_vertex_normals, 
     remove_small_islands, 
+    remove_outlier_triangles,
     laplacian_smooth
 )
 from splatforgeply.uvwrapping.naive_packer import unwrap
@@ -68,6 +69,7 @@ def convert(
 
     # Remove floaters and smooth the mesh
     vertices, faces = remove_small_islands(vertices, faces)
+    vertices, faces = remove_outlier_triangles(vertices, faces)
     vertices = laplacian_smooth(vertices, faces, iterations=options.mesh_smoothing)
     
     if len(vertices) == 0 or len(faces) == 0:
