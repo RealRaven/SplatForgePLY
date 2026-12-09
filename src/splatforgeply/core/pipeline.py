@@ -152,24 +152,30 @@ def convert(
             vertex_colors=vertex_colors,
         )
     else:
-        unwelded_vertices = vertices[faces.reshape(-1)]
-        unwelded_colors = vertex_colors[faces.reshape(-1)]
-        unwelded_normals = normals[faces.reshape(-1)]
+        # Build connected, locally planar UV charts with the NumPy-only unwrapper.
+        # UV seams duplicate only vertices that belong to more than one chart.
+        vertex_mapping, texture_faces, uvs = unwrap(
+            vertices,
+            faces,
+            texture_size=options.texture_size,
+        )
+        textured_vertices = vertices[vertex_mapping]
+        textured_colors = vertex_colors[vertex_mapping]
+        textured_normals = normals[vertex_mapping]
 
-        uvs, texture_faces = unwrap(faces)
         atlas = rasterize(
             uvs,
             texture_faces,
-            unwelded_colors,
+            textured_colors,
             options.texture_size,
         )
         png_bytes = encode_png(atlas)
 
         write_glb(
             buffer,
-            unwelded_vertices,
+            textured_vertices,
             texture_faces,
-            normals=unwelded_normals,
+            normals=textured_normals,
             uvs=uvs,
             texture_png=png_bytes,
         )
