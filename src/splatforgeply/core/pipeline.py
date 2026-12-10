@@ -154,10 +154,13 @@ def convert(
     else:
         # Build connected, locally planar UV charts with the NumPy-only unwrapper.
         # UV seams duplicate only vertices that belong to more than one chart.
+        chart_padding = (8 if options.texture_size >= 1024 else max(1, options.texture_size // 256))
         vertex_mapping, texture_faces, uvs = unwrap(
             vertices,
             faces,
             texture_size=options.texture_size,
+            padding=chart_padding,
+            max_normal_angle=(15.0 if options.texture_size >= 1024 else 30.0),
         )
         textured_vertices = vertices[vertex_mapping]
         textured_colors = vertex_colors[vertex_mapping]
@@ -168,6 +171,7 @@ def convert(
             texture_faces,
             textured_colors,
             options.texture_size,
+            padding=4,
         )
         png_bytes = encode_png(atlas)
 

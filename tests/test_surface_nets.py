@@ -71,6 +71,7 @@ def test_single_voxel_vertex_positions_at_cell_centers():
         density, level=0.5,
         spacing=(1.0, 1.0, 1.0),
         origin=(0.0, 0.0, 0.0),
+        interpolate=False,
     )
     # Expected cell centers: all 8 corners of the cube from (0.5,0.5,0.5)
     # to (1.5,1.5,1.5).

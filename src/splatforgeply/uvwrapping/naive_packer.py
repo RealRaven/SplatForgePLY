@@ -124,6 +124,141 @@ def _chart_projection(
     return vertex_ids, projected, minimum, extent
 
 
+
+def _triangles_overlap_positive_area(
+    left: np.ndarray, right: np.ndarray, epsilon: float = 1e-10
+) -> bool:
+    """Return True when two 2-D triangles overlap by positive area."""
+    for triangle in (left, right):
+        for index in range(3):
+            edge = triangle[(index + 1) % 3] - triangle[index]
+            axis = np.array([-edge[1], edge[0]], dtype=np.float64)
+            length = float(np.linalg.norm(axis))
+            if length <= 1e-14:
+                continue
+            axis /= length
+            left_projection = left @ axis
+            right_projection = right @ axis
+            overlap = min(
+                float(left_projection.max()), float(right_projection.max())
+            ) - max(
+                float(left_projection.min()), float(right_projection.min())
+            )
+            if overlap <= epsilon:
+                return False
+    return True
+
+
+def _first_chart_overlap(
+    faces: np.ndarray,
+    chart_faces: list[int],
+    vertex_ids: np.ndarray,
+    projected: np.ndarray,
+) -> tuple[int, int] | None:
+    """Find a pair of source face IDs that folds over in this projection.
+
+    A sweep over triangle bounding boxes keeps this check practical for chart
+    sizes in the low hundreds; exact SAT testing is only used for candidates.
+    """
+    local_faces = np.searchsorted(vertex_ids, faces[np.asarray(chart_faces)])
+    triangles = projected[local_faces]
+    bounds_min = triangles.min(axis=1)
+    bounds_max = triangles.max(axis=1)
+    order = np.argsort(bounds_min[:, 0], kind="stable")
+
+    for order_index, local_left in enumerate(order):
+        left_max_x = bounds_max[local_left, 0]
+        for local_right in order[order_index + 1:]:
+            if bounds_min[local_right, 0] >= left_max_x - 1e-10:
+                break
+            if (
+                bounds_max[local_left, 1] <= bounds_min[local_right, 1] + 1e-10
+                or bounds_max[local_right, 1] <= bounds_min[local_left, 1] + 1e-10
+            ):
+                continue
+            if _triangles_overlap_positive_area(
+                triangles[local_left], triangles[local_right]
+            ):
+                return (
+                    int(chart_faces[int(local_left)]),
+                    int(chart_faces[int(local_right)]),
+                )
+    return None
+
+
+def _split_projected_chart(
+    vertices: np.ndarray,
+    faces: np.ndarray,
+    chart_faces: list[int],
+    max_faces_per_chart: int,
+) -> list[tuple[list[int], tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]]]:
+    """Recursively split charts until projections are locally one-to-one.
+
+    The planar projection is efficient and sharp on locally flat regions, but
+    even a small normal cone cannot prevent a long, curved or folded surface
+    patch from covering itself in 2-D. Such a chart is bisected along projected
+    face-centroid space, then each half is validated independently. This keeps
+    the common case as connected multi-face charts while isolating only the
+    regions that would otherwise produce a corrupted bake.
+    """
+    chart_faces = list(chart_faces)
+    if len(chart_faces) <= 1:
+        return [(chart_faces, _chart_projection(vertices, faces, chart_faces))]
+
+    # Split oversized charts before performing pairwise UV collision checks.
+    # This bounds the expensive overlap validation to small local patches even
+    # for meshes containing hundreds of thousands of triangles.
+    if len(chart_faces) > max_faces_per_chart:
+        triangles_3d = vertices[faces[np.asarray(chart_faces)]]
+        centroids_3d = triangles_3d.mean(axis=1)
+        axis = int(np.argmax(np.ptp(centroids_3d, axis=0)))
+        order = np.argsort(centroids_3d[:, axis], kind="stable")
+    else:
+        data = _chart_projection(vertices, faces, chart_faces)
+        vertex_ids, projected, _minimum, _extent = data
+        local_faces = np.searchsorted(
+            vertex_ids, faces[np.asarray(chart_faces)]
+        )
+        triangles = projected[local_faces]
+        centroids = triangles.mean(axis=1)
+        overlap = _first_chart_overlap(
+            faces, chart_faces, vertex_ids, projected
+        )
+
+        if overlap is None:
+            return [(chart_faces, data)]
+
+        left_face, right_face = overlap
+        left_local = chart_faces.index(left_face)
+        right_local = chart_faces.index(right_face)
+        delta = np.abs(centroids[left_local] - centroids[right_local])
+        axis = int(np.argmax(delta)) if float(delta.max()) > 1e-12 else int(
+            np.argmax(np.ptp(centroids, axis=0))
+        )
+        order = np.argsort(centroids[:, axis], kind="stable")
+
+    # Sorting by centroid makes the halves spatially compact, improving both
+    # projection quality and packing efficiency. Stable sorting makes results
+    # deterministic across runs.
+    midpoint = len(order) // 2
+    if midpoint == 0 or midpoint == len(order):
+        midpoint = len(order) // 2
+    left_indices = order[:midpoint]
+    right_indices = order[midpoint:]
+    left_faces = [chart_faces[int(index)] for index in left_indices]
+    right_faces = [chart_faces[int(index)] for index in right_indices]
+
+    # A median split always gives two non-empty groups for len > 1. Recurse
+    # until every output atlas chart is both small enough and overlap-free.
+    return (
+        _split_projected_chart(
+            vertices, faces, left_faces, max_faces_per_chart
+        )
+        + _split_projected_chart(
+            vertices, faces, right_faces, max_faces_per_chart
+        )
+    )
+
 def _shelf_pack(
     extents: np.ndarray,
     scale: float,
@@ -183,8 +318,9 @@ def unwrap(
     vertices: np.ndarray,
     faces: np.ndarray,
     texture_size: int = 1024,
-    padding: int = 1,
-    max_normal_angle: float = 75.0,
+    padding: int = 8,
+    max_normal_angle: float = 15.0,
+    max_faces_per_chart: int = 256,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Generate connected UV charts without third-party dependencies.
 
@@ -192,9 +328,13 @@ def unwrap(
         vertices: ``(N, 3)`` source vertex positions.
         faces: ``(M, 3)`` triangle indices into ``vertices``.
         texture_size: Square atlas resolution in pixels.
-        padding: Empty texels reserved around every chart.
+        padding: Empty texels reserved around every chart. The default 8-pixel
+            margin keeps the rasterizer's 4-pixel edge dilation isolated.
         max_normal_angle: Maximum angle between a chart seed normal and an
-            included face normal. Smaller values make more, flatter charts.
+            included face normal. The conservative 15-degree default limits
+            planar-projection distortion on curved surfaces.
+        max_faces_per_chart: Maximum number of faces in a projected chart.
+            Oversized charts are split into smaller, spatially compact charts.
 
     Returns:
         ``vertex_mapping``: Source vertex index for each UV-split output vertex.
@@ -214,6 +354,8 @@ def unwrap(
         raise ValueError("padding must be at least 1 pixel")
     if not 0.0 < max_normal_angle < 90.0:
         raise ValueError("max_normal_angle must be between 0 and 90 degrees")
+    if max_faces_per_chart < 1:
+        raise ValueError("max_faces_per_chart must be at least 1")
     if not np.isfinite(vertices).all():
         raise ValueError("vertices contain NaN or infinite values")
     if faces.size and (faces.min() < 0 or faces.max() >= len(vertices)):
@@ -234,11 +376,21 @@ def unwrap(
     adjacency = _build_face_adjacency(faces)
     charts, _face_chart = _make_charts(face_normals, adjacency, max_normal_angle)
 
+    # Validate each connected planar chart before packing. If a projection folds
+    # over itself, split only that chart into smaller pieces instead of allowing
+    # overlapping UV triangles to reach the rasterizer.
+    safe_charts: list[list[int]] = []
     chart_data: list[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = []
+    for chart_faces in charts:
+        for safe_faces, data in _split_projected_chart(
+            vertices, faces, chart_faces, max_faces_per_chart
+        ):
+            safe_charts.append(safe_faces)
+            chart_data.append(data)
+
+    charts = safe_charts
     extents = np.zeros((len(charts), 2), dtype=np.float64)
-    for chart_id, chart_faces in enumerate(charts):
-        data = _chart_projection(vertices, faces, chart_faces)
-        chart_data.append(data)
+    for chart_id, data in enumerate(chart_data):
         extents[chart_id] = data[3]
 
     # Find the largest uniform scale that fits all chart rectangles.

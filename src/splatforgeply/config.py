@@ -21,7 +21,7 @@ class ConversionOptions:
 
     # Legacy fractional threshold for position-only PLY compatibility.
     # Gaussian PLYs use the absolute opacity_threshold above.
-    level_fraction: float | None = None
+    level_fraction: float | None = 0.15
 
     # Mesh cleanup and shape-preserving smoothing
     min_face_ratio: float = 0.002

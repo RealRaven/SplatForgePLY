@@ -1,47 +1,146 @@
-"""Unit tests for the naive UV unwrapper."""
+"""Tests for the dependency-free connected UV chart unwrapper."""
 
 import numpy as np
+
 from splatforgeply.uvwrapping.naive_packer import unwrap
 
 
 def test_empty_mesh():
-    uvs, faces = unwrap(np.zeros((0, 3), dtype=np.int64))
+    mapping, out_faces, uvs = unwrap(
+        np.zeros((0, 3), dtype=np.float32),
+        np.zeros((0, 3), dtype=np.int64),
+    )
+    assert mapping.shape == (0,)
+    assert out_faces.shape == (0, 3)
     assert uvs.shape == (0, 2)
-    assert faces.shape == (0, 3)
 
 
-def test_single_triangle():
-    input_faces = np.array([[0, 1, 2]], dtype=np.int64)
-    uvs, out_faces = unwrap(input_faces)
-    
-    assert uvs.shape == (3, 2)
-    assert out_faces.shape == (1, 3)
-    np.testing.assert_array_equal(out_faces, [[0, 1, 2]])
-    
-    # All UVs must be inside [0, 1]
-    assert (uvs >= 0).all()
-    assert (uvs <= 1).all()
+def test_two_coplanar_faces_share_chart_vertices():
+    vertices = np.array(
+        [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ],
+        dtype=np.float32,
+    )
+    faces = np.array([[0, 1, 2], [0, 2, 3]], dtype=np.int64)
+
+    mapping, out_faces, uvs = unwrap(vertices, faces, texture_size=128)
+
+    assert len(mapping) == 4  # Shared edge vertices are not split inside a chart.
+    assert out_faces.shape == (2, 3)
+    assert uvs.shape == (4, 2)
+    assert np.all((uvs >= 0.0) & (uvs <= 1.0))
+    # The shared source vertices have the same output index in both faces.
+    assert out_faces[0, 0] == out_faces[1, 0]
+    assert out_faces[0, 2] == out_faces[1, 1]
 
 
-def test_multiple_triangles_dont_overlap():
-    # 4 triangles
-    faces = np.array([
-        [0, 1, 2],
-        [0, 2, 3],
-        [4, 5, 6],
-        [7, 8, 9]
-    ], dtype=np.int64)
-    
-    uvs, out_faces = unwrap(faces)
-    
-    assert uvs.shape == (12, 2)
-    assert out_faces.shape == (4, 3)
-    
-    # Check each triangle's cell is isolated
-    # Triangle 0 UVs
-    t0 = uvs[out_faces[0]]
-    # Triangle 1 UVs
-    t1 = uvs[out_faces[1]]
-    
-    # Bounding boxes should not overlap
-    assert t0[:, 0].max() <= t1[:, 0].min()
+def test_sharp_edge_splits_uv_chart_and_duplicates_seam_vertices():
+    vertices = np.array(
+        [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+        ],
+        dtype=np.float32,
+    )
+    faces = np.array([[0, 1, 2], [1, 0, 3]], dtype=np.int64)
+
+    mapping, out_faces, uvs = unwrap(
+        vertices, faces, texture_size=128, max_normal_angle=25.0
+    )
+
+    assert len(mapping) == 6
+    assert out_faces.shape == (2, 3)
+    assert uvs.shape == (6, 2)
+    assert len(set(mapping.tolist())) == 4
+    assert not np.array_equal(out_faces[0, 0], out_faces[1, 1])
+
+
+def test_invalid_face_index_raises():
+    vertices = np.zeros((3, 3), dtype=np.float32)
+    faces = np.array([[0, 1, 3]], dtype=np.int64)
+    try:
+        unwrap(vertices, faces)
+    except ValueError as exc:
+        assert "face index" in str(exc)
+    else:
+        raise AssertionError("Expected invalid face index to raise ValueError")
+
+
+def test_default_unwrap_uses_conservative_charts_and_padding():
+    # Two faces meeting at a 45-degree fold should be split by the 30-degree
+    # default chart-angle limit. The UVs should remain at least 8 px from the
+    # atlas border to reserve dilation padding.
+    vertices = np.array(
+        [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+        ],
+        dtype=np.float32,
+    )
+    faces = np.array([[0, 1, 2], [1, 0, 3]], dtype=np.int64)
+
+    mapping, out_faces, uvs = unwrap(vertices, faces, texture_size=128)
+
+    assert len(mapping) == 6
+    assert out_faces.shape == (2, 3)
+    pixel_uvs = uvs * 127
+    assert pixel_uvs.min() >= 7.9
+    assert pixel_uvs.max() <= 120.1
+
+
+def test_unwrap_splits_a_slowly_twisting_self_overlapping_ribbon():
+    """A locally flat ribbon that loops twice must not share overlapping UVs."""
+    from splatforgeply.uvwrapping.rasterizer import rasterize
+
+    segments = 32
+    theta = np.linspace(0.0, 4.0 * np.pi, segments + 1)
+    vertices = []
+    for angle in theta:
+        for radius in (1.0, 2.0):
+            vertices.append(
+                [
+                    radius * np.cos(angle),
+                    radius * np.sin(angle),
+                    0.01 * angle,
+                ]
+            )
+
+    faces = []
+    for segment in range(segments):
+        inner = 2 * segment
+        outer = inner + 1
+        next_outer = inner + 3
+        next_inner = inner + 2
+        faces.extend(
+            [[inner, outer, next_outer], [inner, next_outer, next_inner]]
+        )
+
+    vertices = np.asarray(vertices, dtype=np.float64)
+    faces = np.asarray(faces, dtype=np.int64)
+    mapping, uv_faces, uvs = unwrap(
+        vertices,
+        faces,
+        texture_size=256,
+        padding=2,
+        max_normal_angle=15.0,
+        max_faces_per_chart=256,
+    )
+
+    assert uv_faces.shape == faces.shape
+    assert len(mapping) > len(np.unique(mapping))
+
+    # The rasterizer retains a final collision guard. A successful bake proves
+    # the unwrapper split the folded projection into independent atlas charts.
+    colors = np.tile(
+        np.array([[0.7, 0.3, 0.5]], dtype=np.float32), (len(uvs), 1)
+    )
+    atlas = rasterize(uvs, uv_faces, colors, texture_size=256, padding=2)
+    assert atlas.shape == (256, 256, 4)
