@@ -61,13 +61,13 @@ def main() -> None:
     parser.add_argument(
         "-r", "--resolution",
         type=int,
-        default=984,
+        default=576,
         help="Voxel resolution (higher = more detail)",
     )
     parser.add_argument(
         "-t", "--texture-size",
         type=int,
-        default=1024,
+        default=18432,
         help="Texture size in pixels (bake mode only)",
     )
     parser.add_argument(
