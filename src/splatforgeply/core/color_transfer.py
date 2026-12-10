@@ -1,4 +1,4 @@
-"""Gaussian-weighted color transfer onto reconstructed mesh vertices.
+"""Gaussian-weighted sRGB color transfer onto reconstructed mesh vertices.
 
 The transfer is deliberately more selective than geometry voxelization:
 - color support defaults to 1.5 sigma (rather than a broad 3-sigma tail),
@@ -37,7 +37,7 @@ def transfer_colors(
     relative_alpha_threshold: float = 0.05,
     min_normal_alignment: float = 0.35,
 ) -> np.ndarray:
-    """Transfer linear RGB colors from Gaussians to mesh vertices.
+    """Transfer source sRGB/display RGB colors to mesh vertices.
 
     Args:
         mesh_vertices: Mesh vertex positions, shape ``(V, 3)``.

@@ -18,6 +18,7 @@ from splatforgeply.exceptions import PipelineError
 from splatforgeply.formats.gltf.writer import write_glb
 from splatforgeply.formats.png.encoder import encode_png
 from splatforgeply.formats.ply.reader import read_gaussians
+from splatforgeply.formats.ply.properties import linear_to_srgb, srgb_to_linear
 from splatforgeply.meshing.mesh_utils import (
     compute_vertex_normals,
     remove_degenerate_faces,
@@ -137,24 +138,30 @@ def convert(
         light_direction /= np.linalg.norm(light_direction)
         intensity = np.clip(normals @ light_direction, 0.0, 1.0)
         lighting = 0.3 + 0.7 * intensity
-        vertex_colors = np.clip(
-            vertex_colors * lighting[:, None], 0.0, 1.0
-        ).astype(np.float32)
+        # Apply lighting in linear light, then return to source sRGB so the
+        # texture branch can still write standards-compliant sRGB PNG texels.
+        linear_colors = srgb_to_linear(vertex_colors)
+        vertex_colors = linear_to_srgb(
+            np.clip(linear_colors * lighting[:, None], 0.0, 1.0)
+        )
 
     buffer = io.BytesIO()
 
     if options.mode == "vertex":
+        # 3DGS SH DC colors and ordinary PLY RGB values are display-encoded.
+        # glTF COLOR_0 is a linear multiplier, unlike baseColorTexture PNGs.
+        gltf_vertex_colors = srgb_to_linear(vertex_colors)
         write_glb(
             buffer,
             vertices,
             faces,
             normals=normals,
-            vertex_colors=vertex_colors,
+            vertex_colors=gltf_vertex_colors,
         )
     else:
         # Build connected, locally planar UV charts with the NumPy-only unwrapper.
         # UV seams duplicate only vertices that belong to more than one chart.
-        chart_padding = (8 if options.texture_size >= 1024 else max(1, options.texture_size // 256))
+        chart_padding = min(32, max(1, options.texture_size // 256))
         vertex_mapping, texture_faces, uvs = unwrap(
             vertices,
             faces,
@@ -171,7 +178,7 @@ def convert(
             texture_faces,
             textured_colors,
             options.texture_size,
-            padding=4,
+            padding=min(4, max(0, chart_padding - 1)),
         )
         png_bytes = encode_png(atlas)
 

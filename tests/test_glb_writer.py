@@ -134,6 +134,12 @@ def test_textured_glb_structure(tmp_path):
     assert "COLOR_0" not in prim["attributes"]
     assert gltf["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"]["index"] == 0
     assert gltf["images"][0]["mimeType"] == "image/png"
+    # UV atlases contain many independent islands. Avoid mipmap downsampling
+    # that can blend colors from neighboring islands into the visible surface.
+    sampler = gltf["samplers"][0]
+    assert sampler["minFilter"] == 9729  # LINEAR, no mipmaps
+    assert sampler["wrapS"] == 33071  # CLAMP_TO_EDGE
+    assert sampler["wrapT"] == 33071  # CLAMP_TO_EDGE
 
 
 def test_textured_uv_v_flip(tmp_path):

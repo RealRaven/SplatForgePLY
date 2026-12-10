@@ -29,7 +29,7 @@ class GaussianSplat:
 
     Attributes:
         positions: ``(N, 3)`` Gaussian centers.
-        colors: ``(N, 3)`` linear RGB colors in ``[0, 1]``.
+        colors: ``(N, 3)`` sRGB/display RGB colors in ``[0, 1]``.
         opacity: ``(N,)`` opacity values in ``[0, 1]``.
         scales: ``(N, 3)`` physical standard deviations, not log-scales.
         rotations: ``(N, 4)`` normalized quaternions in ``[w, x, y, z]`` order.

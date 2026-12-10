@@ -46,7 +46,10 @@ _JSON_CHUNK_TYPE = b"JSON"
 _BIN_CHUNK_TYPE = b"BIN\x00"
 
 _SAMPLER_MAG_LINEAR = 9729
-_SAMPLER_MIN_LINEAR_MIPMAP = 9987
+# Do not request mipmaps for packed UV atlases: mip generation blends
+# neighboring chart colors once their padding shrinks at lower levels.
+_SAMPLER_MIN_LINEAR = 9729
+_SAMPLER_WRAP_CLAMP_TO_EDGE = 33071
 _SAMPLER_WRAP_REPEAT = 10497
 
 
@@ -166,9 +169,9 @@ def write_glb(
         extra["images"] = [{"bufferView": tex_view, "mimeType": "image/png"}]
         extra["samplers"] = [{
             "magFilter": _SAMPLER_MAG_LINEAR,
-            "minFilter": _SAMPLER_MIN_LINEAR_MIPMAP,
-            "wrapS": _SAMPLER_WRAP_REPEAT,
-            "wrapT": _SAMPLER_WRAP_REPEAT,
+            "minFilter": _SAMPLER_MIN_LINEAR,
+            "wrapS": _SAMPLER_WRAP_CLAMP_TO_EDGE,
+            "wrapT": _SAMPLER_WRAP_CLAMP_TO_EDGE,
         }]
         extra["textures"] = [{"sampler": 0, "source": 0}]
         materials = [textured_material(texture_index=0)]
