@@ -10,7 +10,10 @@ from typing import Any
 import numpy as np
 
 from splatforgeply.config import ConversionOptions
-from splatforgeply.core.color_transfer import transfer_gaussian_colors
+from splatforgeply.core.color_transfer import (
+    smooth_mesh_colors,
+    transfer_gaussian_colors,
+)
 from splatforgeply.core.smoother import blur_density
 from splatforgeply.core.transform import rotate_gaussians, validate_gaussians
 from splatforgeply.core.voxelizer import voxelize, voxelize_gaussians
@@ -116,11 +119,34 @@ def convert(
             iterations=options.mesh_smoothing,
         )
 
+    # Normals are needed by both export modes because color transfer happens
+    # before the vertex-color or texture-bake branch. Supplying them here keeps
+    # colors on the correct side of thin/nearby surfaces for both outputs.
+    normals = compute_vertex_normals(vertices, faces)
+
     if gaussians.has_gaussian_attributes:
+        # Use the same Gaussian support radius as geometry reconstruction so
+        # the mesh surface remains fully covered by source color samples.
+        # Surface-normal attenuation is used only for clearly anisotropic
+        # splats, avoiding large uncolored areas on curved regions.
         vertex_colors = transfer_gaussian_colors(
             vertices,
             gaussians,
+            mesh_normals=normals,
             support_sigma=options.support_sigma,
+        )
+        # Smooth high-frequency per-splat color variation on the mesh surface.
+        # This shared stage runs before the export branch, so vertex colors and
+        # baked textures receive identical color samples. It leaves geometry
+        # and the user's mesh/voxel settings unchanged.
+        vertex_colors = smooth_mesh_colors(
+            vertices,
+            faces,
+            vertex_colors,
+            normals,
+            iterations=2,
+            strength=0.45,
+            color_sigma=0.5,
         )
     else:
         from splatforgeply.core.color_transfer import transfer_colors
@@ -129,9 +155,8 @@ def convert(
             vertices,
             gaussians.positions,
             gaussians.colors,
+            mesh_normals=normals,
         )
-
-    normals = compute_vertex_normals(vertices, faces)
 
     if options.bake_lighting:
         light_direction = np.array([0.5, -0.5, 0.7], dtype=np.float64)

@@ -1,12 +1,11 @@
 """Gaussian-weighted sRGB color transfer onto reconstructed mesh vertices.
 
-The transfer is deliberately more selective than geometry voxelization:
-- color support defaults to 1.5 sigma (rather than a broad 3-sigma tail),
-- weak contributions are rejected relative to the strongest contribution at
-  each vertex,
-- optional mesh normals prevent flattened Gaussians on differently oriented
-  surfaces from contaminating one another,
-- quaternions are normalized before covariance calculations.
+Color is reconstructed as a smooth normalized blend of Gaussian contributions.
+Optional mesh normals softly reduce contributions from opposite-facing surfaces;
+nearly isotropic splats use the nearest reconstructed surface normal as a local
+orientation hint, while reliable anisotropic splats prefer their covariance normal.
+Relative contribution pruning is available for callers that request it, but is
+disabled by default to avoid visible threshold boundaries on detailed models.
 
 The public functions remain backwards-compatible with callers that only pass
 mesh vertices and a GaussianSplat. For the best surface-aware result, pass
@@ -19,6 +18,7 @@ import numpy as np
 
 from splatforgeply.exceptions import PipelineError
 from splatforgeply.formats.ply.reader import GaussianSplat
+from splatforgeply.formats.ply.properties import linear_to_srgb, srgb_to_linear
 from splatforgeply.spatial.hash_grid import HashGrid
 
 
@@ -34,7 +34,7 @@ def transfer_colors(
     mesh_faces: np.ndarray | None = None,
     support_sigma: float = 1.5,
     min_alpha: float = 1e-5,
-    relative_alpha_threshold: float = 0.05,
+    relative_alpha_threshold: float = 0.0,
     min_normal_alignment: float = 0.35,
 ) -> np.ndarray:
     """Transfer source sRGB/display RGB colors to mesh vertices.
@@ -54,9 +54,10 @@ def transfer_colors(
         support_sigma: Mahalanobis support radius used for color transfer.
             This is independent of the geometry reconstruction settings.
         min_alpha: Absolute minimum Gaussian contribution.
-        relative_alpha_threshold: Keep contributions at least this fraction
-            of the strongest contribution at the same vertex. Set to 0 to
-            disable relative filtering.
+        relative_alpha_threshold: Optional contribution pruning threshold.
+            Values greater than zero discard weights below this fraction of the
+            strongest contribution at a vertex. The default (0) keeps all
+            in-support contributions for smooth color transitions.
         min_normal_alignment: Minimum signed dot product between a mesh
             normal and an oriented flattened-Gaussian normal. Values are in [0, 1].
             This filter is used only when mesh normals are available.
@@ -167,7 +168,7 @@ def transfer_gaussian_colors(
     mesh_faces: np.ndarray | None = None,
     support_sigma: float = 1.5,
     min_alpha: float = 1e-5,
-    relative_alpha_threshold: float = 0.05,
+    relative_alpha_threshold: float = 0.0,
     min_normal_alignment: float = 0.35,
 ) -> np.ndarray:
     """Convenience wrapper accepting a decoded ``GaussianSplat`` object."""
@@ -201,7 +202,7 @@ def _transfer_gaussian_colors(
     relative_alpha_threshold: float,
     min_normal_alignment: float,
 ) -> np.ndarray:
-    """Perform a two-pass, locally filtered Gaussian color transfer."""
+    """Blend local Gaussian colors with optional surface-aware weighting."""
     vertex_count = len(mesh_vertices)
     gaussian_count = len(positions)
 
@@ -247,32 +248,62 @@ def _transfer_gaussian_colors(
         key = _cell_key(cell, grid_resolution)
         buckets.setdefault(key, []).append(vertex_index)
 
-    # A flattened Gaussian's shortest local axis approximates its surface
-    # normal. Only use it when the Gaussian is sufficiently anisotropic.
+    # Only covariance normals from clearly anisotropic splats are reliable.
+    # Nearly isotropic splats do not have a meaningful normal axis and must not
+    # inherit a hard orientation from the nearest mesh vertex: that rejects
+    # valid samples on curved regions and creates broad fallback-color patches.
     gaussian_normals = np.zeros((gaussian_count, 3), dtype=np.float64)
     normal_is_reliable = np.zeros(gaussian_count, dtype=bool)
     if mesh_normals is not None:
-        # Gaussian plane normals have no inherent sign. Orient each one toward
-        # the nearest mesh vertex normal so a signed test can reject the
-        # opposite side of a thin surface.
         mesh_grid = HashGrid(mesh_vertices)
         nearest_mesh_vertices = mesh_grid.query_nearest_batch(positions)
-        for gaussian_index in range(gaussian_count):
-            order = np.argsort(safe_scales[gaussian_index])
-            smallest = safe_scales[gaussian_index, order[0]]
-            second_smallest = safe_scales[gaussian_index, order[1]]
-            if second_smallest / smallest >= 1.25:
-                local_axis = int(order[0])
-                normal = rotation_matrices[gaussian_index, :, local_axis]
-                normal_length = np.linalg.norm(normal)
-                if normal_length > 1e-12:
-                    normal = normal / normal_length
-                    reference_normal = mesh_normals[nearest_mesh_vertices[gaussian_index]]
-                    if np.linalg.norm(reference_normal) > 1e-12:
-                        if float(np.dot(normal, reference_normal)) < 0.0:
-                            normal = -normal
-                        gaussian_normals[gaussian_index] = normal
-                        normal_is_reliable[gaussian_index] = True
+        reference_normals = mesh_normals[nearest_mesh_vertices]
+        reference_lengths = np.linalg.norm(reference_normals, axis=1)
+        reliable_reference = reference_lengths > 1e-12
+        normalized_reference = np.zeros_like(reference_normals)
+        normalized_reference[reliable_reference] = (
+            reference_normals[reliable_reference]
+            / reference_lengths[reliable_reference, None]
+        )
+
+        # Every splat receives a local surface-orientation hint from the
+        # nearest reconstructed mesh vertex. This is important for isotropic
+        # splats, whose covariance has no meaningful shortest-axis normal.
+        # The hint is only used by the smooth angular weighting below; it is
+        # never a hard acceptance/rejection test.
+        gaussian_normals[reliable_reference] = normalized_reference[reliable_reference]
+        normal_is_reliable[reliable_reference] = True
+
+        order = np.argsort(safe_scales, axis=1)
+        smallest = safe_scales[np.arange(gaussian_count), order[:, 0]]
+        second_smallest = safe_scales[np.arange(gaussian_count), order[:, 1]]
+        anisotropic = reliable_reference & (second_smallest / smallest >= 1.5)
+        anisotropic_indices = np.flatnonzero(anisotropic)
+        if anisotropic_indices.size:
+            local_axes = order[anisotropic_indices, 0]
+            covariance_normals = rotation_matrices[
+                anisotropic_indices, :, local_axes
+            ].copy()
+            covariance_lengths = np.linalg.norm(covariance_normals, axis=1)
+            valid_covariance = covariance_lengths > 1e-12
+            covariance_normals[valid_covariance] /= covariance_lengths[
+                valid_covariance, None
+            ]
+            alignments = np.einsum(
+                "ij,ij->i",
+                covariance_normals,
+                normalized_reference[anisotropic_indices],
+            )
+            # The covariance normal has an arbitrary sign; use it only when
+            # it agrees sufficiently with the nearest mesh normal. Otherwise
+            # retain the mesh-normal hint initialized above.
+            use_covariance = valid_covariance & (np.abs(alignments) >= 0.5)
+            if np.any(use_covariance):
+                selected = covariance_normals[use_covariance].copy()
+                selected[alignments[use_covariance] < 0.0] *= -1.0
+                selected_indices = anisotropic_indices[use_covariance]
+                gaussian_normals[selected_indices] = selected
+                normal_is_reliable[selected_indices] = True
 
     # Precompute each Gaussian's inverse covariance matrix.
     inverse_covariances = np.empty((gaussian_count, 3, 3), dtype=np.float64)
@@ -334,33 +365,48 @@ def _transfer_gaussian_colors(
         candidate_indices = candidates[valid]
         distances = np.maximum(mahalanobis[valid], 0.0)
 
-        # Reject splats whose oriented surface normal disagrees with the
-        # target normal. Gaussian normals are first oriented to their nearest
-        # mesh normal, allowing this signed test to reject opposite surfaces.
+        # Softly attenuate contributions from differently oriented surfaces.
+        # Isotropic splats use their nearest-surface normal hint; reliable
+        # anisotropic splats use the covariance normal selected above. The
+        # smooth ramp avoids hard cut lines on curved areas.
         if mesh_normals is not None and normal_is_reliable[gaussian_index]:
             candidate_normals = mesh_normals[candidate_indices]
-            has_normal = np.linalg.norm(candidate_normals, axis=1) > 1e-12
-            alignment = candidate_normals @ gaussian_normals[gaussian_index]
-            normal_valid = (~has_normal) | (alignment >= min_normal_alignment)
-            if not np.any(normal_valid):
-                return np.empty(0, dtype=np.int64), np.empty(0, dtype=np.float64)
-            candidate_indices = candidate_indices[normal_valid]
-            distances = distances[normal_valid]
+            normal_lengths = np.linalg.norm(candidate_normals, axis=1)
+            has_normal = normal_lengths > 1e-12
+            alignment = np.ones(len(candidate_indices), dtype=np.float64)
+            alignment[has_normal] = (
+                candidate_normals[has_normal] @ gaussian_normals[gaussian_index]
+            ) / normal_lengths[has_normal]
+            # Opposite-facing samples are strongly attenuated while tangential
+            # samples remain partially supported. The broad soft ramp avoids
+            # the hard color boundaries caused by per-splat normal rejection.
+            soft_start = -0.5
+            normal_weight = np.clip(
+                (alignment - soft_start)
+                / max(min_normal_alignment - soft_start, 1e-6),
+                0.0,
+                1.0,
+            ) ** 2
+            alpha = local_opacity * np.exp(-0.5 * distances) * normal_weight
+        else:
+            alpha = local_opacity * np.exp(-0.5 * distances)
 
-        alpha = local_opacity * np.exp(-0.5 * distances)
         alpha_valid = np.isfinite(alpha) & (alpha > min_alpha)
         if not np.any(alpha_valid):
             return np.empty(0, dtype=np.int64), np.empty(0, dtype=np.float64)
 
         return candidate_indices[alpha_valid], alpha[alpha_valid]
 
-    # Pass one: find the strongest local alpha for every mesh vertex. Pass two
-    # discards weak long-tail contributions relative to that local maximum.
-    max_alpha = np.zeros(vertex_count, dtype=np.float64)
-    for gaussian_index in range(gaussian_count):
-        indices, weights = valid_contributions(gaussian_index)
-        if indices.size:
-            np.maximum.at(max_alpha, indices, weights)
+    # Only make a first pass when optional relative pruning is requested.
+    # The normal production path keeps all in-support contributions and needs
+    # just one pass through the Gaussian set.
+    max_alpha = None
+    if relative_alpha_threshold > 0.0:
+        max_alpha = np.zeros(vertex_count, dtype=np.float64)
+        for gaussian_index in range(gaussian_count):
+            indices, weights = valid_contributions(gaussian_index)
+            if indices.size:
+                np.maximum.at(max_alpha, indices, weights)
 
     weight_sum = np.zeros(vertex_count, dtype=np.float64)
     weighted_colors = np.zeros((vertex_count, 3), dtype=np.float64)
@@ -371,6 +417,7 @@ def _transfer_gaussian_colors(
             continue
 
         if relative_alpha_threshold > 0.0:
+            assert max_alpha is not None
             keep = weights >= max_alpha[indices] * relative_alpha_threshold
             if not np.any(keep):
                 continue
@@ -390,17 +437,119 @@ def _transfer_gaussian_colors(
         weighted_colors[contributed] / weight_sum[contributed, None]
     )
 
-    # Vertices outside every Gaussian support use the nearest-center fallback.
-    # This is intentionally only a fallback; the filtered Gaussian blend above
-    # handles the vast majority of reconstructed surface vertices.
+    # Vertices outside every Gaussian support are sampled from the nearest
+    # source Gaussian. Copying a nearby mesh vertex can propagate one value
+    # across a wide region and create the large flat color facets seen on curved
+    # surfaces. The pipeline passes the same 3-sigma support used for geometry,
+    # so this fallback should be limited to a small number of boundary vertices.
     if np.any(~contributed):
-        nearest_grid = HashGrid(positions)
         fallback_indices = np.flatnonzero(~contributed)
+        nearest_grid = HashGrid(positions)
         nearest = nearest_grid.query_nearest_batch(mesh_vertices[fallback_indices])
         result[fallback_indices] = colors[nearest]
 
     return np.clip(result, 0.0, 1.0).astype(np.float32)
 
+
+
+def smooth_mesh_colors(
+    vertices: np.ndarray,
+    faces: np.ndarray,
+    colors: np.ndarray,
+    normals: np.ndarray | None = None,
+    *,
+    iterations: int = 2,
+    strength: float = 0.45,
+    color_sigma: float = 0.5,
+    normal_power: float = 4.0,
+) -> np.ndarray:
+    """Denoise transferred colors along the mesh without crossing hard creases.
+
+    This approximates the local color averaging that occurs when overlapping
+    Gaussian splats are rasterized to pixels. It operates on the mesh graph,
+    not across 3-D space, so unrelated nearby surfaces are not mixed. Colors
+    are filtered in linear light and returned in sRGB for texture baking.
+
+    Args:
+        vertices: Mesh positions with shape ``(V, 3)``.
+        faces: Triangle indices with shape ``(F, 3)``.
+        colors: sRGB colors with shape ``(V, 3)``.
+        normals: Optional per-vertex normals. Computed from faces if omitted.
+        iterations: Number of local denoising passes.
+        strength: Blend amount toward the weighted neighbor average per pass.
+        color_sigma: Bilateral color distance scale in linear RGB. Larger values
+            remove stronger high-frequency color variation but soften details.
+        normal_power: Exponent applied to positive normal alignment.
+
+    Returns:
+        Filtered sRGB colors as ``float32``.
+    """
+    vertices = np.asarray(vertices, dtype=np.float64)
+    faces = np.asarray(faces, dtype=np.int64)
+    colors = np.asarray(colors, dtype=np.float32)
+
+    if vertices.ndim != 2 or vertices.shape[1] != 3:
+        raise PipelineError("vertices must have shape (V, 3)")
+    if faces.ndim != 2 or faces.shape[1] != 3:
+        raise PipelineError("faces must have shape (F, 3)")
+    if colors.shape != (len(vertices), 3):
+        raise PipelineError("colors must have shape (V, 3)")
+    if iterations <= 0 or len(faces) == 0:
+        return colors.copy()
+    if not 0.0 <= strength <= 1.0:
+        raise PipelineError("strength must be in [0, 1]")
+    if not np.isfinite(color_sigma) or color_sigma <= 0.0:
+        raise PipelineError("color_sigma must be greater than 0")
+    if not np.isfinite(normal_power) or normal_power < 0.0:
+        raise PipelineError("normal_power must be non-negative")
+    if not np.all(np.isfinite(colors)):
+        raise PipelineError("colors contain NaN or infinite values")
+
+    edge_parts = (faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]])
+    edges = np.unique(np.sort(np.concatenate(edge_parts, axis=0), axis=1), axis=0)
+    if len(edges) == 0:
+        return colors.copy()
+    a, b = edges[:, 0], edges[:, 1]
+
+    edge_lengths = np.linalg.norm(vertices[a] - vertices[b], axis=1)
+    positive_lengths = edge_lengths[edge_lengths > 1e-12]
+    if positive_lengths.size == 0:
+        return colors.copy()
+    median_edge = float(np.median(positive_lengths))
+    spatial_weight = np.exp(-0.5 * (edge_lengths / max(2.5 * median_edge, 1e-12)) ** 2)
+
+    if normals is None:
+        normals = _compute_vertex_normals(vertices, faces)
+    else:
+        normals = _normalize_normals(normals, len(vertices))
+    normal_alignment = np.clip(np.einsum("ij,ij->i", normals[a], normals[b]), 0.0, 1.0)
+    normal_weight = normal_alignment ** normal_power
+    base_weight = spatial_weight * normal_weight
+
+    current = srgb_to_linear(colors).astype(np.float64)
+    sigma_squared = float(color_sigma) ** 2
+    for _ in range(int(iterations)):
+        color_delta = current[a] - current[b]
+        color_distance_squared = np.einsum("ij,ij->i", color_delta, color_delta)
+        color_weight = np.exp(-0.5 * color_distance_squared / sigma_squared)
+        weights = base_weight * color_weight
+
+        sums = np.zeros_like(current)
+        weight_sums = np.zeros(len(current), dtype=np.float64)
+        np.add.at(sums, a, weights[:, None] * current[b])
+        np.add.at(sums, b, weights[:, None] * current[a])
+        np.add.at(weight_sums, a, weights)
+        np.add.at(weight_sums, b, weights)
+
+        valid = weight_sums > 1e-12
+        averages = current.copy()
+        averages[valid] = sums[valid] / weight_sums[valid, None]
+        current[valid] = (
+            (1.0 - strength) * current[valid]
+            + strength * averages[valid]
+        )
+
+    return linear_to_srgb(np.clip(current, 0.0, 1.0)).astype(np.float32)
 
 def _compute_vertex_normals(
     vertices: np.ndarray,
