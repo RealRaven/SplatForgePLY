@@ -1,15 +1,22 @@
 """Gaussian-weighted sRGB color transfer onto reconstructed mesh vertices.
 
 Color is reconstructed as a smooth normalized blend of Gaussian contributions.
+Contributions are confidence-weighted by opacity so that low-opacity "floater"
+splats cannot dominate a vertex merely because they sit close to it; this
+removes the saturated orange/blue patches that transparent reconstruction
+artifacts previously painted onto opaque surfaces.
+
 Optional mesh normals softly reduce contributions from opposite-facing surfaces;
 nearly isotropic splats use the nearest reconstructed surface normal as a local
 orientation hint, while reliable anisotropic splats prefer their covariance normal.
-Relative contribution pruning is available for callers that request it, but is
-disabled by default to avoid visible threshold boundaries on detailed models.
+Relative contribution pruning prunes trailing low-confidence contributions by
+default. Isolated color-outlier suppression accepts smaller consensus groups so
+that it also fires in concave, high-curvature regions where speckles cluster.
 
-The public functions remain backwards-compatible with callers that only pass
-mesh vertices and a GaussianSplat. For the best surface-aware result, pass
-``mesh_faces=faces`` or ``mesh_normals=vertex_normals``.
+All colors handled by the public functions are sRGB/display RGB, matching the
+``GaussianSplat.colors`` produced by the PLY reader. Blending happens in sRGB
+space; :func:`smooth_mesh_colors` converts to linear light internally for
+filtering and returns sRGB.
 """
 
 from __future__ import annotations
@@ -33,8 +40,8 @@ def transfer_colors(
     mesh_normals: np.ndarray | None = None,
     mesh_faces: np.ndarray | None = None,
     support_sigma: float = 1.5,
-    min_alpha: float = 1e-5,
-    relative_alpha_threshold: float = 0.0,
+    min_alpha: float = 1e-4,
+    relative_alpha_threshold: float = 0.1,
     min_normal_alignment: float = 0.35,
 ) -> np.ndarray:
     """Transfer source sRGB/display RGB colors to mesh vertices.
@@ -42,7 +49,9 @@ def transfer_colors(
     Args:
         mesh_vertices: Mesh vertex positions, shape ``(V, 3)``.
         splat_positions: Gaussian centers, shape ``(N, 3)``.
-        splat_colors: Linear RGB colors, shape ``(N, 3)``.
+        splat_colors: sRGB/display RGB colors, shape ``(N, 3)``. These are the
+            decoded colors from ``GaussianSplat.colors``; they are blended in
+            sRGB space and must not be converted to linear light beforehand.
         splat_scales: Positive Gaussian standard deviations, shape ``(N, 3)``.
         splat_rotations: Gaussian quaternions in ``(w, x, y, z)`` order,
             shape ``(N, 4)``.
@@ -53,17 +62,22 @@ def transfer_colors(
             calculated from these faces.
         support_sigma: Mahalanobis support radius used for color transfer.
             This is independent of the geometry reconstruction settings.
-        min_alpha: Absolute minimum Gaussian contribution.
-        relative_alpha_threshold: Optional contribution pruning threshold.
-            Values greater than zero discard weights below this fraction of the
-            strongest contribution at a vertex. The default (0) keeps all
-            in-support contributions for smooth color transitions.
+        min_alpha: Absolute minimum contribution. Contributions combine
+            opacity (squared, as a confidence weight), the Gaussian falloff,
+            and the optional normal ramp, so this threshold primarily rejects
+            numerical dust rather than low-opacity floaters, which are instead
+            out-competed by the opacity confidence weighting.
+        relative_alpha_threshold: Contribution pruning threshold. Values
+            greater than zero discard weights below this fraction of the
+            strongest contribution at a vertex. Pruning trailing weak
+            contributions keeps transparent floaters from tinting a vertex
+            whose surface is dominated by opaque splats.
         min_normal_alignment: Minimum signed dot product between a mesh
             normal and an oriented flattened-Gaussian normal. Values are in [0, 1].
             This filter is used only when mesh normals are available.
 
     Returns:
-        Linear RGB vertex colors as ``float32`` with shape ``(V, 3)``.
+        sRGB vertex colors as ``float32`` with shape ``(V, 3)``.
 
     Notes:
         If covariance attributes are omitted, the legacy nearest-neighbor
@@ -167,8 +181,8 @@ def transfer_gaussian_colors(
     mesh_normals: np.ndarray | None = None,
     mesh_faces: np.ndarray | None = None,
     support_sigma: float = 1.5,
-    min_alpha: float = 1e-5,
-    relative_alpha_threshold: float = 0.0,
+    min_alpha: float = 1e-4,
+    relative_alpha_threshold: float = 0.1,
     min_normal_alignment: float = 0.35,
 ) -> np.ndarray:
     """Convenience wrapper accepting a decoded ``GaussianSplat`` object."""
@@ -221,6 +235,14 @@ def _transfer_gaussian_colors(
     rotation_matrices = np.stack(
         [_quaternion_to_matrix(q) for q in normalized_rotations], axis=0
     )
+
+    # Confidence weight: opacity enters squared so that a barely visible
+    # splat (e.g. 5% opacity) contributes ~25x less per unit distance than a
+    # fully opaque one. Without this, a transparent floater sitting directly
+    # on a vertex out-competes opaque surface splats 2-3 sigma away and paints
+    # its saturated color onto the mesh, producing orange/blue patches that
+    # are invisible in the alpha-composited splat viewer.
+    opacity_confidence = np.maximum(opacity, 0.0) ** 2
 
     scale_squared = safe_scales * safe_scales
     # Diagonal of R diag(s^2) R^T: axis-aligned half extents of the
@@ -342,9 +364,9 @@ def _transfer_gaussian_colors(
     def valid_contributions(
         gaussian_index: int,
     ) -> tuple[np.ndarray, np.ndarray]:
-        """Return vertex indices and alpha weights for one Gaussian."""
-        local_opacity = opacity[gaussian_index]
-        if local_opacity <= 0.0:
+        """Return vertex indices and confidence weights for one Gaussian."""
+        confidence = opacity_confidence[gaussian_index]
+        if confidence <= min_alpha:
             return np.empty(0, dtype=np.int64), np.empty(0, dtype=np.float64)
 
         candidates = candidate_vertices(gaussian_index)
@@ -387,9 +409,9 @@ def _transfer_gaussian_colors(
                 0.0,
                 1.0,
             ) ** 2
-            alpha = local_opacity * np.exp(-0.5 * distances) * normal_weight
+            alpha = confidence * np.exp(-0.5 * distances) * normal_weight
         else:
-            alpha = local_opacity * np.exp(-0.5 * distances)
+            alpha = confidence * np.exp(-0.5 * distances)
 
         alpha_valid = np.isfinite(alpha) & (alpha > min_alpha)
         if not np.any(alpha_valid):
@@ -397,16 +419,15 @@ def _transfer_gaussian_colors(
 
         return candidate_indices[alpha_valid], alpha[alpha_valid]
 
-    # Only make a first pass when optional relative pruning is requested.
-    # The normal production path keeps all in-support contributions and needs
-    # just one pass through the Gaussian set.
-    max_alpha = None
-    if relative_alpha_threshold > 0.0:
-        max_alpha = np.zeros(vertex_count, dtype=np.float64)
-        for gaussian_index in range(gaussian_count):
-            indices, weights = valid_contributions(gaussian_index)
-            if indices.size:
-                np.maximum.at(max_alpha, indices, weights)
+    # First pass: track the strongest contribution per vertex when relative
+    # pruning is requested (now the default). Pruning trailing weak weights
+    # stops transparent floaters from tinting vertices dominated by the
+    # opaque surface splats.
+    max_alpha = np.zeros(vertex_count, dtype=np.float64)
+    for gaussian_index in range(gaussian_count):
+        indices, weights = valid_contributions(gaussian_index)
+        if indices.size:
+            np.maximum.at(max_alpha, indices, weights)
 
     weight_sum = np.zeros(vertex_count, dtype=np.float64)
     weighted_colors = np.zeros((vertex_count, 3), dtype=np.float64)
@@ -417,7 +438,6 @@ def _transfer_gaussian_colors(
             continue
 
         if relative_alpha_threshold > 0.0:
-            assert max_alpha is not None
             keep = weights >= max_alpha[indices] * relative_alpha_threshold
             if not np.any(keep):
                 continue
@@ -438,18 +458,24 @@ def _transfer_gaussian_colors(
     )
 
     # Vertices outside every Gaussian support are sampled from the nearest
-    # source Gaussian. Copying a nearby mesh vertex can propagate one value
-    # across a wide region and create the large flat color facets seen on curved
-    # surfaces. The pipeline passes the same 3-sigma support used for geometry,
-    # so this fallback should be limited to a small number of boundary vertices.
+    # sufficiently opaque source Gaussian. Copying a nearby mesh vertex can
+    # propagate one value across a wide region and create large flat color
+    # facets on curved surfaces. Preferring opaque splats keeps transparent
+    # floaters from becoming the fallback color at boundary vertices.
     if np.any(~contributed):
         fallback_indices = np.flatnonzero(~contributed)
-        nearest_grid = HashGrid(positions)
+        reliable = opacity_confidence > 0.25
+        if np.any(reliable):
+            reliable_positions = positions[reliable]
+            reliable_colors = colors[reliable]
+        else:
+            reliable_positions = positions
+            reliable_colors = colors
+        nearest_grid = HashGrid(reliable_positions)
         nearest = nearest_grid.query_nearest_batch(mesh_vertices[fallback_indices])
-        result[fallback_indices] = colors[nearest]
+        result[fallback_indices] = reliable_colors[nearest]
 
     return np.clip(result, 0.0, 1.0).astype(np.float32)
-
 
 
 def _suppress_isolated_color_outliers(
@@ -462,14 +488,17 @@ def _suppress_isolated_color_outliers(
     dispersion_multiplier: float = 1.5,
     strength: float = 0.65,
     normal_alignment: float = 0.35,
+    min_consensus: int = 2,
 ) -> np.ndarray:
     """Correct isolated color spikes when the connected surface agrees.
 
     This is deliberately not a general median blur. A vertex is adjusted only
-    when its color is a clear outlier relative to at least three neighboring
-    vertices and those neighbors have a tight color consensus. At color
-    boundaries, neighbor dispersion rises and the correction is suppressed.
-    Neighbor selection is restricted to similarly oriented mesh surfaces.
+    when its color is a clear outlier relative to at least ``min_consensus``
+    neighboring vertices and those neighbors have a tight color consensus. At
+    color boundaries, neighbor dispersion rises and the correction is
+    suppressed. Neighbor selection is restricted to similarly oriented mesh
+    surfaces, but the alignment gate is soft enough that concave, high-
+    curvature regions -- where color speckles cluster -- still qualify.
 
     The neighborhood is built as a compact padded adjacency matrix and
     processed in chunks, keeping the operation practical for large meshes.
@@ -478,6 +507,8 @@ def _suppress_isolated_color_outliers(
     vertex_count = len(colors_linear)
     if vertex_count == 0 or len(edge_a) == 0 or strength <= 0.0:
         return colors_linear.copy()
+
+    min_consensus = max(int(min_consensus), 2)
 
     # Build directed one-ring adjacency from the undirected mesh edge list.
     source = np.concatenate((edge_a, edge_b)).astype(np.int64, copy=False)
@@ -488,7 +519,7 @@ def _suppress_isolated_color_outliers(
 
     degree = np.bincount(source, minlength=vertex_count)
     max_degree = int(degree.max(initial=0))
-    if max_degree < 3:
+    if max_degree < min_consensus:
         return colors_linear.copy()
 
     row_starts = np.cumsum(degree, dtype=np.int64) - degree
@@ -510,7 +541,7 @@ def _suppress_isolated_color_outliers(
             "bkd,bd->bk", normals[local_neighbors], normals[start:end]
         )
         valid &= alignment >= normal_alignment
-        active = np.flatnonzero(valid.sum(axis=1) >= 3)
+        active = np.flatnonzero(valid.sum(axis=1) >= min_consensus)
         if active.size == 0:
             continue
 
@@ -623,9 +654,10 @@ def smooth_mesh_colors(
     current = srgb_to_linear(colors).astype(np.float64)
 
     # First remove only isolated chromatic spikes whose one-ring neighbors
-    # strongly agree. This targets the remaining orange/blue speckles without
-    # flattening coherent engraved markings or broad color transitions. The
-    # following bilateral passes continue to smooth low-amplitude residual noise.
+    # strongly agree. The consensus requirement is two similarly oriented
+    # neighbors (instead of three) so the filter also fires on concave,
+    # high-curvature surfaces where transfer speckles cluster; the alignment
+    # gate is lowered accordingly but still keeps creases protected.
     current = _suppress_isolated_color_outliers(
         current,
         a,
@@ -634,7 +666,8 @@ def smooth_mesh_colors(
         base_threshold=0.08,
         dispersion_multiplier=1.5,
         strength=0.65,
-        normal_alignment=0.35,
+        normal_alignment=0.25,
+        min_consensus=2,
     )
 
     sigma_squared = float(color_sigma) ** 2
@@ -660,6 +693,7 @@ def smooth_mesh_colors(
         )
 
     return linear_to_srgb(np.clip(current, 0.0, 1.0)).astype(np.float32)
+
 
 def _compute_vertex_normals(
     vertices: np.ndarray,
