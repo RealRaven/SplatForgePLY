@@ -452,6 +452,100 @@ def _transfer_gaussian_colors(
 
 
 
+def _suppress_isolated_color_outliers(
+    colors_linear: np.ndarray,
+    edge_a: np.ndarray,
+    edge_b: np.ndarray,
+    normals: np.ndarray,
+    *,
+    base_threshold: float = 0.08,
+    dispersion_multiplier: float = 1.5,
+    strength: float = 0.65,
+    normal_alignment: float = 0.35,
+) -> np.ndarray:
+    """Correct isolated color spikes when the connected surface agrees.
+
+    This is deliberately not a general median blur. A vertex is adjusted only
+    when its color is a clear outlier relative to at least three neighboring
+    vertices and those neighbors have a tight color consensus. At color
+    boundaries, neighbor dispersion rises and the correction is suppressed.
+    Neighbor selection is restricted to similarly oriented mesh surfaces.
+
+    The neighborhood is built as a compact padded adjacency matrix and
+    processed in chunks, keeping the operation practical for large meshes.
+    Colors and thresholds are in linear RGB.
+    """
+    vertex_count = len(colors_linear)
+    if vertex_count == 0 or len(edge_a) == 0 or strength <= 0.0:
+        return colors_linear.copy()
+
+    # Build directed one-ring adjacency from the undirected mesh edge list.
+    source = np.concatenate((edge_a, edge_b)).astype(np.int64, copy=False)
+    target = np.concatenate((edge_b, edge_a)).astype(np.int64, copy=False)
+    order = np.argsort(source, kind="stable")
+    source = source[order]
+    target = target[order]
+
+    degree = np.bincount(source, minlength=vertex_count)
+    max_degree = int(degree.max(initial=0))
+    if max_degree < 3:
+        return colors_linear.copy()
+
+    row_starts = np.cumsum(degree, dtype=np.int64) - degree
+    slots = np.arange(len(source), dtype=np.int64) - np.repeat(row_starts, degree)
+    neighbors = np.zeros((vertex_count, max_degree), dtype=np.int64)
+    neighbor_valid = np.zeros((vertex_count, max_degree), dtype=bool)
+    neighbors[source, slots] = target
+    neighbor_valid[source, slots] = True
+
+    result = colors_linear.copy()
+    chunk_size = max(1, min(65536, vertex_count))
+    for start in range(0, vertex_count, chunk_size):
+        end = min(start + chunk_size, vertex_count)
+        local_neighbors = neighbors[start:end]
+        valid = neighbor_valid[start:end].copy()
+
+        # Do not let the outlier estimate cross a sharp geometric crease.
+        alignment = np.einsum(
+            "bkd,bd->bk", normals[local_neighbors], normals[start:end]
+        )
+        valid &= alignment >= normal_alignment
+        active = np.flatnonzero(valid.sum(axis=1) >= 3)
+        if active.size == 0:
+            continue
+
+        active_neighbors = local_neighbors[active]
+        active_valid = valid[active]
+        neighbor_colors = colors_linear[active_neighbors].copy()
+        neighbor_colors[~active_valid] = np.nan
+
+        # Component-wise median is robust to a small number of noisy neighbors.
+        consensus = np.nanmedian(neighbor_colors, axis=1)
+        neighbor_distance = np.linalg.norm(
+            neighbor_colors - consensus[:, None, :], axis=2
+        )
+        dispersion = np.nanmedian(neighbor_distance, axis=1)
+
+        vertex_ids = start + active
+        residual = np.linalg.norm(
+            colors_linear[vertex_ids] - consensus, axis=1
+        )
+        threshold = base_threshold + dispersion_multiplier * dispersion
+        correction = strength * np.clip(
+            (residual - threshold) / 0.35, 0.0, 1.0
+        )
+        changed = correction > 0.0
+        if np.any(changed):
+            selected = vertex_ids[changed]
+            alpha = correction[changed, None]
+            result[selected] = (
+                colors_linear[selected] * (1.0 - alpha)
+                + consensus[changed] * alpha
+            )
+
+    return result
+
+
 def smooth_mesh_colors(
     vertices: np.ndarray,
     faces: np.ndarray,
@@ -527,6 +621,22 @@ def smooth_mesh_colors(
     base_weight = spatial_weight * normal_weight
 
     current = srgb_to_linear(colors).astype(np.float64)
+
+    # First remove only isolated chromatic spikes whose one-ring neighbors
+    # strongly agree. This targets the remaining orange/blue speckles without
+    # flattening coherent engraved markings or broad color transitions. The
+    # following bilateral passes continue to smooth low-amplitude residual noise.
+    current = _suppress_isolated_color_outliers(
+        current,
+        a,
+        b,
+        normals,
+        base_threshold=0.08,
+        dispersion_multiplier=1.5,
+        strength=0.65,
+        normal_alignment=0.35,
+    )
+
     sigma_squared = float(color_sigma) ** 2
     for _ in range(int(iterations)):
         color_delta = current[a] - current[b]
