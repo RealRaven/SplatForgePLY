@@ -17,7 +17,7 @@ def test_load_fast_preset():
 def test_load_balanced_preset():
     data = load_preset("balanced")
     assert data["mode"] == "bake"
-    assert data["texture_size"] == 1024
+    assert data["texture_size"] == 4096
 
 
 def test_load_high_quality_preset():

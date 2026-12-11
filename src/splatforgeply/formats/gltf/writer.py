@@ -54,19 +54,23 @@ _SAMPLER_WRAP_REPEAT = 10497
 
 
 def write_glb(
-    path: str | os.PathLike | io.BytesIO,
+    path: str | os.PathLike | io.BytesIO | None,
     positions: np.ndarray,
     faces: np.ndarray,
     *,
-    normals: Optional[np.ndarray] = None,  # <-- ADD THIS
+    normals: Optional[np.ndarray] = None,
     uvs: Optional[np.ndarray] = None,
     vertex_colors: Optional[np.ndarray] = None,
     texture_png: Optional[bytes] = None,
-) -> None:
+) -> bytes:
     """Write a GLB file containing a single triangle mesh.
 
     Args:
-        path: Output path for the ``.glb`` file.
+        path: Output path, file-like object, or ``None``. When ``None`` no
+            file is written and the assembled GLB bytes are returned directly.
+            When a path or buffer is given, they receive the same bytes the
+            function returns, so callers no longer need a separate
+            ``BytesIO``/``getvalue`` round trip.
         positions: ``(N, 3)`` vertex positions.
         faces: ``(M, 3)`` triangle indices into ``positions``.
         uvs: Optional ``(N, 2)`` UVs in bottom-left origin, ``[0, 1]`` range.
@@ -75,6 +79,9 @@ def write_glb(
         vertex_colors: Optional ``(N, 3)`` or ``(N, 4)`` colors in ``[0, 1]``.
             Ignored if ``texture_png`` is also provided.
         texture_png: Optional raw PNG bytes to embed as the base color texture.
+
+    Returns:
+        The assembled ``.glb`` bytes.
 
     Raises:
         GLTFError: If inputs are inconsistent or invalid.
@@ -200,27 +207,33 @@ def write_glb(
 
     # ----- Assemble the GLB container -----
     json_bytes = json.dumps(gltf, separators=(",", ":")).encode("utf-8")
-    json_bytes += b" " * ((4 - len(json_bytes) % 4) % 4)
+    json_padding = (4 - len(json_bytes) % 4) % 4
+    if json_padding:
+        json_bytes = json_bytes + b" " * json_padding
 
     total_length = 12 + 8 + len(json_bytes) + 8 + len(bin_data)
 
-    # Assemble the full binary into memory first
-    output = bytearray()
-    output.extend(_MAGIC)
-    output.extend(struct.pack("<I", _VERSION))
-    output.extend(struct.pack("<I", total_length))
-    
-    output.extend(struct.pack("<I", len(json_bytes)))
-    output.extend(_JSON_CHUNK_TYPE)
-    output.extend(json_bytes)
-    
-    output.extend(struct.pack("<I", len(bin_data)))
-    output.extend(_BIN_CHUNK_TYPE)
-    output.extend(bin_data)
+    # ``b"".join`` pre-allocates the exact total length and copies each part
+    # exactly once. ``bytearray.extend(bin_data)`` would reallocate the
+    # growing buffer and copy ``bin_data`` a second time before
+    # ``bytes(output)`` copied it a third time.
+    glb_bytes = b"".join([
+        _MAGIC,
+        struct.pack("<I", _VERSION),
+        struct.pack("<I", total_length),
+        struct.pack("<I", len(json_bytes)),
+        _JSON_CHUNK_TYPE,
+        json_bytes,
+        struct.pack("<I", len(bin_data)),
+        _BIN_CHUNK_TYPE,
+        bin_data,
+    ])
 
-    # Write to disk if path is a string, otherwise write to buffer
-    if isinstance(path, (str, os.PathLike)):
-        with open(path, "wb") as f:
-            f.write(output)
-    else:
-        path.write(output)
+    if path is not None:
+        if isinstance(path, (str, os.PathLike)):
+            with open(path, "wb") as f:
+                f.write(glb_bytes)
+        else:
+            path.write(glb_bytes)
+
+    return glb_bytes

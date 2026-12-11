@@ -25,9 +25,18 @@ def build_chunk(tag: bytes, data: bytes) -> bytes:
     """Wrap ``data`` in a complete PNG chunk with a correct CRC."""
     if len(tag) != 4:
         raise ValueError(f"chunk tag must be 4 bytes, got {len(tag)}")
-    body = tag + data
-    crc = zlib.crc32(body) & 0xFFFFFFFF
-    return struct.pack(">I", len(data)) + body + struct.pack(">I", crc)
+
+    # Compute the CRC in two passes over the tag and data, avoiding the
+    # ``tag + data`` intermediate copy.
+    crc = zlib.crc32(tag)
+    crc = zlib.crc32(data, crc) & 0xFFFFFFFF
+
+    return b"".join([
+        struct.pack(">I", len(data)),
+        tag,
+        data,
+        struct.pack(">I", crc),
+    ])
 
 
 def build_ihdr(width: int, height: int) -> bytes:

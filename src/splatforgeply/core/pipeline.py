@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import io
 import os
 from pathlib import Path
 from typing import Any
@@ -67,15 +66,11 @@ def convert(
             support_sigma=options.support_sigma,
         )
     else:
-        # Ordinary position/color PLYs do not carry covariance information.
-        # Retain the point-count voxelizer as a compatibility path.
         density, origin, spacing = voxelize(
             gaussians.positions,
             resolution=options.voxel_resolution,
         )
 
-    # Gaussian reconstruction is already naturally smooth. The GUI exposes
-    # this as optional minor volume smoothing; the default is zero.
     if options.smooth_sigma > 0.0:
         density = blur_density(density, sigma=options.smooth_sigma).astype(np.float32)
 
@@ -105,13 +100,15 @@ def convert(
         faces,
         min_face_ratio=options.min_face_ratio,
     )
-    vertices, faces = remove_outlier_triangles(vertices, faces)
+    
+    # Relaxed from default 0.1 to 0.5. Thin features like the horse's mane
+    # generate long triangles that were being falsely deleted as "outliers".
+    vertices, faces = remove_outlier_triangles(vertices, faces, max_edge_ratio=0.5)
     vertices, faces = remove_degenerate_faces(vertices, faces)
 
     if len(vertices) == 0 or len(faces) == 0:
         raise PipelineError("Mesh became empty after cleanup")
 
-    # Mild shape-preserving smoothing by default; zero disables smoothing.
     if options.mesh_smoothing > 0:
         vertices = taubin_smooth(
             vertices,
@@ -119,26 +116,29 @@ def convert(
             iterations=options.mesh_smoothing,
         )
 
-    # Normals are needed by both export modes because color transfer happens
-    # before the vertex-color or texture-bake branch. Supplying them here keeps
-    # colors on the correct side of thin/nearby surfaces for both outputs.
+    # --- Fix Winding Order ---
+    # Surface Nets can occasionally produce inverted winding in noisy/thin areas.
+    # The signed volume of a closed mesh is positive if wound outward.
+    # If it's negative, the entire mesh (or a large chunk) is inverted.
+    v0 = vertices[faces[:, 0]]
+    v1 = vertices[faces[:, 1]]
+    v2 = vertices[faces[:, 2]]
+    signed_volume = np.sum(np.einsum("ij,ij->i", v0, np.cross(v1, v2))) / 6.0
+    
+    if signed_volume < 0:
+        # Flip the winding order so normals point outward
+        faces = faces[:, [0, 2, 1]]
+
+    # Recalculate normals after potential winding correction
     normals = compute_vertex_normals(vertices, faces)
 
     if gaussians.has_gaussian_attributes:
-        # Use the same Gaussian support radius as geometry reconstruction so
-        # the mesh surface remains fully covered by source color samples.
-        # Surface-normal attenuation is used only for clearly anisotropic
-        # splats, avoiding large uncolored areas on curved regions.
         vertex_colors = transfer_gaussian_colors(
             vertices,
             gaussians,
             mesh_normals=normals,
             support_sigma=options.support_sigma,
         )
-        # Smooth high-frequency per-splat color variation on the mesh surface.
-        # This shared stage runs before the export branch, so vertex colors and
-        # baked textures receive identical color samples. It leaves geometry
-        # and the user's mesh/voxel settings unchanged.
         vertex_colors = smooth_mesh_colors(
             vertices,
             faces,
@@ -163,29 +163,21 @@ def convert(
         light_direction /= np.linalg.norm(light_direction)
         intensity = np.clip(normals @ light_direction, 0.0, 1.0)
         lighting = 0.3 + 0.7 * intensity
-        # Apply lighting in linear light, then return to source sRGB so the
-        # texture branch can still write standards-compliant sRGB PNG texels.
         linear_colors = srgb_to_linear(vertex_colors)
         vertex_colors = linear_to_srgb(
             np.clip(linear_colors * lighting[:, None], 0.0, 1.0)
         )
 
-    buffer = io.BytesIO()
-
     if options.mode == "vertex":
-        # 3DGS SH DC colors and ordinary PLY RGB values are display-encoded.
-        # glTF COLOR_0 is a linear multiplier, unlike baseColorTexture PNGs.
         gltf_vertex_colors = srgb_to_linear(vertex_colors)
-        write_glb(
-            buffer,
+        glb_bytes = write_glb(
+            None,
             vertices,
             faces,
             normals=normals,
             vertex_colors=gltf_vertex_colors,
         )
     else:
-        # Build connected, locally planar UV charts with the NumPy-only unwrapper.
-        # UV seams duplicate only vertices that belong to more than one chart.
         chart_padding = min(32, max(1, options.texture_size // 256))
         vertex_mapping, texture_faces, uvs = unwrap(
             vertices,
@@ -207,16 +199,14 @@ def convert(
         )
         png_bytes = encode_png(atlas)
 
-        write_glb(
-            buffer,
+        glb_bytes = write_glb(
+            None,
             textured_vertices,
             texture_faces,
             normals=textured_normals,
             uvs=uvs,
             texture_png=png_bytes,
         )
-
-    glb_bytes = buffer.getvalue()
 
     if output_path is not None:
         output_path = Path(output_path)

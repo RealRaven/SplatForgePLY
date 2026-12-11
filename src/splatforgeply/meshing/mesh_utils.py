@@ -105,11 +105,7 @@ def remove_small_islands(
     faces: np.ndarray,
     min_face_ratio: float = 0.002,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Remove only very small disconnected components.
-
-    The largest component is always retained. The default ratio is low enough
-    to preserve thin limbs, ears, handles, and other legitimate islands.
-    """
+    """Remove only very small disconnected components."""
     faces = np.asarray(faces, dtype=np.int64)
     if len(faces) == 0:
         return vertices, faces
@@ -139,9 +135,14 @@ def remove_small_islands(
 def remove_outlier_triangles(
     vertices: np.ndarray,
     faces: np.ndarray,
-    max_edge_ratio: float = 0.1,
+    max_edge_ratio: float = 0.5,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Remove unusually large triangles, usually caused by stray samples."""
+    """Remove unusually large triangles, usually caused by stray samples.
+    
+    The default ratio was increased from 0.1 to 0.5 because thin, high-curvature
+    features like animal manes or sharp ears generate long triangles. A 10%
+    cutoff was falsely deleting these valid geometry chunks.
+    """
     faces = np.asarray(faces, dtype=np.int64)
     if len(faces) == 0 or max_edge_ratio <= 0.0:
         return vertices, faces
@@ -206,7 +207,6 @@ def laplacian_smooth(
     iterations: int = 2,
     factor: float = 0.5,
 ) -> np.ndarray:
-    """Legacy Laplacian smoothing; limited to mild shrinkage by default."""
     if iterations <= 0 or len(faces) == 0:
         return vertices
 
@@ -226,17 +226,11 @@ def taubin_smooth(
     faces: np.ndarray, 
     iterations: int = 10
 ) -> np.ndarray:
-    """Shape-preserving smoothing using Taubin's lambda/mu algorithm.
-    
-    Alternates a positive Laplacian step (shrinking) with a negative
-    Laplacian step (expanding) to smooth the mesh without losing volume.
-    """
     if iterations <= 0 or len(faces) == 0:
         return vertices
 
     v = vertices.astype(np.float64).copy()
     
-    # 1. Build adjacency list
     edges = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
     edges = np.sort(edges, axis=1)
     edges = np.unique(edges, axis=0)
@@ -244,13 +238,10 @@ def taubin_smooth(
     neighbor_sum = np.zeros_like(v)
     neighbor_count = np.zeros(len(v), dtype=np.float64)
 
-    # Taubin parameters (standard values)
     lam = 0.5
     mu = -0.53
 
-    # 2. Iterative smoothing
     for _ in range(iterations):
-        # --- Step A: Lambda (Shrink) ---
         neighbor_sum.fill(0)
         neighbor_count.fill(0)
         np.add.at(neighbor_sum, edges[:, 0], v[edges[:, 1]])
@@ -262,7 +253,6 @@ def taubin_smooth(
         neighbor_avg = neighbor_sum / neighbor_count[:, None]
         v = v + lam * (neighbor_avg - v)
 
-        # --- Step B: Mu (Expand) ---
         neighbor_sum.fill(0)
         neighbor_count.fill(0)
         np.add.at(neighbor_sum, edges[:, 0], v[edges[:, 1]])
@@ -280,7 +270,6 @@ def taubin_smooth(
 def remove_degenerate_faces(
     vertices: np.ndarray, faces: np.ndarray, area_epsilon: float = 1e-12
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Remove zero-area faces and compact unused vertices."""
     if len(faces) == 0:
         return vertices, faces
 

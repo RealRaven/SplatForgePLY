@@ -42,11 +42,17 @@ def encode_png(rgba: np.ndarray) -> bytes:
     filtered = np.empty((height, width * 4 + 1), dtype=np.uint8)
     filtered[:, 0] = _FILTER_NONE
     filtered[:, 1:] = rgba.reshape(height, width * 4)
-    compressed = zlib.compress(filtered.tobytes(), level=9)
 
-    return (
-        _PNG_SIGNATURE
-        + build_ihdr(width, height)
-        + build_chunk(IDAT, compressed)
-        + build_chunk(IEND, b"")
-    )
+    # Pass the numpy buffer to zlib directly (buffer protocol). Avoids a
+    # full-size ``.tobytes()`` copy that would otherwise sit next to
+    # ``filtered`` while compression runs.
+    compressed = zlib.compress(memoryview(filtered), level=9)
+
+    # ``b"".join`` pre-allocates the exact total length and copies each
+    # chunk in once. Plain ``+`` concatenation creates three temporaries.
+    return b"".join([
+        _PNG_SIGNATURE,
+        build_ihdr(width, height),
+        build_chunk(IDAT, compressed),
+        build_chunk(IEND, b""),
+    ])

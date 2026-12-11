@@ -8,12 +8,7 @@ import numpy as np
 
 
 def _face_chart_labels(faces: np.ndarray) -> np.ndarray:
-    """Return connected-component IDs for edge-connected UV faces.
-
-    The unwrapper duplicates source vertices at chart seams. Therefore two
-    faces share an edge in this array only when they belong to the same UV
-    chart. This lets padding dilation remain inside its own chart.
-    """
+    """Return connected-component IDs for edge-connected UV faces."""
     face_count = len(faces)
     if face_count == 0:
         return np.zeros(0, dtype=np.int32)
@@ -65,23 +60,26 @@ def _dilate_chart_edges(
 
     An empty texel is filled only when all already-filled neighbors belong to
     the same chart. Texels reached simultaneously by two different charts are
-    intentionally left empty, preventing color bleed across UV islands.
+    left empty, preventing color bleed across UV islands.
     """
     if padding <= 0 or covered.all() or not covered.any():
         return atlas
 
     height, width = covered.shape
+    atlas_rgb = atlas[..., :3]  # view; writes below propagate to ``atlas``
+
+    # Per-pass scratch buffers (allocated once, reused via .fill()).
+    acc = np.zeros((height, width, 3), dtype=np.uint16)
+    count = np.zeros((height, width), dtype=np.uint8)
+    pending_label = np.full((height, width), -1, dtype=np.int32)
+
     known = covered.copy()
-    # Reuse the caller-owned label buffer; this avoids another full-size
-    # int32 atlas for large (2K-4K) textures.
-    labels = chart_labels
-    filled = atlas[..., :3].astype(np.float32)
 
     for _ in range(padding):
-        acc = np.zeros_like(filled)
-        count = np.zeros(known.shape, dtype=np.uint8)
-        candidate_label = np.full(known.shape, -1, dtype=np.int32)
-        ambiguous = np.zeros(known.shape, dtype=bool)
+        acc.fill(0)
+        count.fill(0)
+        pending_label.fill(-1)
+        touched = False
 
         for dy in (-1, 0, 1):
             for dx in (-1, 0, 1):
@@ -99,54 +97,50 @@ def _dilate_chart_edges(
                 if not use.any():
                     continue
 
-                source_labels = labels[src_y, src_x]
-                current_labels = candidate_label[dst_y, dst_x]
-                current_ambiguous = ambiguous[dst_y, dst_x]
+                touched = True
+                source_labels = chart_labels[src_y, src_x]
+                current_labels = pending_label[dst_y, dst_x]
                 incoming = source_labels[use]
                 existing = current_labels[use]
 
-                unset = existing < 0
+                unset = existing == -1
+                already_conflict = existing == -2
                 existing[unset] = incoming[unset]
-                conflict = (~unset) & (existing != incoming)
-                existing[conflict] = -2
-                current_ambiguous[use] |= conflict | (existing == -2)
+                new_conflict = (
+                    (~unset) & (~already_conflict) & (existing != incoming)
+                )
+                existing[new_conflict] = -2
                 current_labels[use] = existing
 
                 acc_view = acc[dst_y, dst_x]
                 count_view = count[dst_y, dst_x]
-                source_colors = filled[src_y, src_x]
+                source_colors = atlas_rgb[src_y, src_x]
                 acc_view[use] += source_colors[use]
                 count_view[use] += 1
 
-        newly = (
-            (~known)
-            & (count > 0)
-            & (~ambiguous)
-            & (candidate_label >= 0)
-        )
+        if not touched:
+            break
+
+        newly = (~known) & (count > 0) & (pending_label >= 0)
         if not newly.any():
             break
 
-        filled[newly] = acc[newly] / count[newly, None]
-        labels[newly] = candidate_label[newly]
-        known[newly] = True
+        n_count = count[newly]
+        n_acc = acc[newly]
+        averages = (n_acc // n_count[:, None]).astype(np.uint8)
 
-    result = atlas.copy()
-    result[..., :3] = np.clip(filled, 0, 255).astype(np.uint8)
-    return result
+        new_y, new_x = np.where(newly)
+        atlas[new_y, new_x, :3] = averages
+        chart_labels[new_y, new_x] = pending_label[newly]
+        known[new_y, new_x] = True
+
+    return atlas
 
 
 def _triangles_overlap_positive_area(
     left: np.ndarray, right: np.ndarray, epsilon: float = 1e-7
 ) -> bool:
-    """Return True only when two 2D triangles overlap in positive area.
-
-    The rasterizer samples at integer texel locations, so triangles that merely
-    touch along an edge (or at a point) can claim the same texel. That is not a
-    UV fold and must not abort a bake. The separating-axis test below checks
-    the continuous UV triangles rather than treating shared boundary pixels as
-    an overlap.
-    """
+    """Return True only when two 2D triangles overlap in positive area."""
     left = np.asarray(left, dtype=np.float64)
     right = np.asarray(right, dtype=np.float64)
 
@@ -179,15 +173,7 @@ def rasterize(
     texture_size: int,
     padding: int = 4,
 ) -> np.ndarray:
-    """Bake per-vertex colors into a UV atlas using barycentric interpolation.
-
-    UVs use a bottom-left origin. The atlas is a PNG with top-left row origin,
-    so V is flipped here; the GLB writer applies the corresponding UV flip.
-
-    Positive-area UV collisions are rejected. Pixel-only contacts along shared
-    edges are allowed: discrete texel sampling can make geometrically touching
-    triangles claim the same boundary pixel without any actual UV fold.
-    """
+    """Bake per-vertex colors into a UV atlas using barycentric interpolation."""
     uvs = np.asarray(uvs, dtype=np.float32)
     faces = np.asarray(faces, dtype=np.int64)
     colors = np.asarray(colors, dtype=np.float32)
@@ -228,6 +214,11 @@ def rasterize(
         if min_x > max_x or min_y > max_y:
             continue
 
+        # Calculate centroid for fallback painting
+        cx = int(np.clip(np.round((p0[0] + p1[0] + p2[0]) / 3.0), min_x, max_x))
+        cy = int(np.clip(np.round((p0[1] + p1[1] + p2[1]) / 3.0), min_y, max_y))
+        centroid_color = np.clip(((c0 + c1 + c2) / 3.0) * 255.0, 0, 255).astype(np.uint8)
+
         xs = np.arange(min_x, max_x + 1)
         ys = np.arange(min_y, max_y + 1)
         gx, gy = np.meshgrid(xs, ys)
@@ -235,7 +226,12 @@ def rasterize(
             (p1[1] - p2[1]) * (p0[0] - p2[0])
             + (p2[0] - p1[0]) * (p0[1] - p2[1])
         )
+        
         if abs(float(denom)) < 1e-12:
+            # Degenerate in UV space. Force-paint the centroid so the triangle isn't left black.
+            atlas[cy, cx, :3] = centroid_color
+            covered[cy, cx] = True
+            owner[cy, cx] = face_index
             continue
 
         w0 = (
@@ -248,7 +244,12 @@ def rasterize(
         ) / denom
         w2 = 1.0 - w0 - w1
         mask = (w0 >= -1e-6) & (w1 >= -1e-6) & (w2 >= -1e-6)
+        
         if not mask.any():
+            # Triangle missed all pixel centers (extremely thin/spiky). Force-paint centroid.
+            atlas[cy, cx, :3] = centroid_color
+            covered[cy, cx] = True
+            owner[cy, cx] = face_index
             continue
 
         region_owner = owner[min_y:max_y + 1, min_x:max_x + 1]
@@ -277,8 +278,6 @@ def rasterize(
         covered[min_y:max_y + 1, min_x:max_x + 1][mask] = True
         region_owner[mask] = face_index
 
-    # The owner map is no longer needed for overlap checks. Convert it in
-    # place from face IDs to chart IDs and reuse the same memory for dilation.
     owner[covered] = face_chart[owner[covered]]
 
     return _dilate_chart_edges(

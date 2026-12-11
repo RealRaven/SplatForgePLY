@@ -86,11 +86,11 @@ class SettingsPanel(ctk.CTkFrame):
             button_color=theme.TEXT_MAIN,
             command=lambda value: self.tex_val.configure(text=f"{int(value)}px"),
         )
-        self.tex_slider.set(1024)
+        self.tex_slider.set(18432)
         self.tex_slider.pack(fill="x", padx=10, pady=(0, 5))
         self.tex_val = ctk.CTkLabel(
             parent,
-            text="1024px",
+            text="18432px",
             text_color=theme.ACCENT_CYAN,
             font=ctk.CTkFont(weight="bold"),
         )

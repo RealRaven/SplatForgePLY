@@ -41,9 +41,14 @@ class BufferBuilder:
     def views(self) -> list[dict]:
         return self._views
 
-    def finalize(self) -> bytes:
-        """Return the padded binary buffer."""
+    def finalize(self) -> bytearray:
+        """Return the padded binary buffer.
+
+        Returns the internal ``bytearray`` without copying. Call once, at the
+        very end of building — further calls to :meth:`add` after ``finalize``
+        would mutate the returned buffer in place.
+        """
         pad = (4 - len(self._data) % 4) % 4
         if pad:
             self._data.extend(b"\x00" * pad)
-        return bytes(self._data)
+        return self._data

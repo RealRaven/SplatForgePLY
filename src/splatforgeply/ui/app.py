@@ -158,7 +158,7 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
 
     def _on_autotune_success(self, best_params):
         """Apply the AI-selected settings and generate a preview."""
-        resolution = int(best_params.get("voxel_resolution", 984))
+        resolution = int(best_params.get("voxel_resolution", 576))
         opacity_threshold = float(best_params.get("opacity_threshold", 0.05))
         mesh_smoothing = int(best_params.get("mesh_smoothing", 1))
 

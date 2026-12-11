@@ -317,7 +317,7 @@ def _shelf_pack(
 def unwrap(
     vertices: np.ndarray,
     faces: np.ndarray,
-    texture_size: int = 1024,
+    texture_size: int = 18432,
     padding: int = 8,
     max_normal_angle: float = 15.0,
     max_faces_per_chart: int = 256,

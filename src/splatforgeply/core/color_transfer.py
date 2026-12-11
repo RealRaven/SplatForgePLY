@@ -21,12 +21,18 @@ filtering and returns sRGB.
 
 from __future__ import annotations
 
+import os
+
 import numpy as np
 
 from splatforgeply.exceptions import PipelineError
 from splatforgeply.formats.ply.reader import GaussianSplat
 from splatforgeply.formats.ply.properties import linear_to_srgb, srgb_to_linear
 from splatforgeply.spatial.hash_grid import HashGrid
+
+_DEBUG_COLOR_TRANSFER = (
+    os.environ.get("SPLATFORGEPLY_DEBUG_COLOR_TRANSFER") == "1"
+)
 
 
 def transfer_colors(
@@ -202,6 +208,108 @@ def transfer_gaussian_colors(
     )
 
 
+def _interpolated_fallback_colors(
+    vertices: np.ndarray,
+    positions: np.ndarray,
+    colors: np.ndarray,
+    opacity_confidence: np.ndarray,
+    *,
+    k: int = 8,
+    power: float = 8.0,
+    min_opacity_confidence: float = 0.25,
+    vertex_chunk_size: int = 512,
+    splat_chunk_size: int = 16384,
+) -> np.ndarray:
+    """Blend K nearest reliable splats by inverse-distance^power weighting.
+
+    Used for mesh vertices whose normals face away from all nearby splats
+    (typically the backside of a one-sided splat scene reconstructed as a
+    thin mesh shell). The previous version randomly subsampled the reliable
+    splats before querying, which destroyed local density and made adjacent
+    vertices pick distant, unrelated splats. The result was severe salt-and-
+    pepper noise that alternated between local and distant colors.
+
+    This version processes the *full* reliable splat set in blocks so memory
+    stays bounded, while K-NN remains exact. Weights use ``1 / d^power`` with
+    a high default power so that when one splat is much closer than the rest
+    the behaviour still matches pure nearest-neighbor; similarly distant
+    candidates are blended evenly so local color gradients survive.
+    """
+    if len(vertices) == 0:
+        return np.zeros((0, 3), dtype=np.float32)
+
+    reliable_mask = opacity_confidence > min_opacity_confidence
+    if not np.any(reliable_mask):
+        reliable_mask = np.ones(len(positions), dtype=bool)
+
+    reliable_positions = positions[reliable_mask]
+    reliable_colors = colors[reliable_mask]
+    n_reliable = len(reliable_positions)
+    if n_reliable == 0:
+        return np.zeros((len(vertices), 3), dtype=np.float32)
+
+    k = min(k, n_reliable)
+    out = np.empty((len(vertices), 3), dtype=np.float32)
+
+    for v_start in range(0, len(vertices), vertex_chunk_size):
+        v_end = min(v_start + vertex_chunk_size, len(vertices))
+        v_chunk = vertices[v_start:v_end]
+        v_count = len(v_chunk)
+
+        # Running top-k state for this chunk of query vertices.
+        best_dist_sq = np.full((v_count, k), np.inf, dtype=np.float64)
+        best_idx = np.zeros((v_count, k), dtype=np.int64)
+
+        for s_start in range(0, n_reliable, splat_chunk_size):
+            s_end = min(s_start + splat_chunk_size, n_reliable)
+            s_pos = reliable_positions[s_start:s_end]
+            s_count = len(s_pos)
+
+            diff = v_chunk[:, None, :] - s_pos[None, :, :]
+            dist_sq = np.einsum("ijk,ijk->ij", diff, diff)
+
+            # Reduce this splat block to its own top-k before merging with
+            # the running best. Keeps intermediate arrays small regardless
+            # of how many reliable splats exist.
+            if s_count > k:
+                local_part = np.argpartition(dist_sq, k - 1, axis=1)[:, :k]
+                local_dist = np.take_along_axis(dist_sq, local_part, axis=1)
+                local_idx = s_start + local_part
+            else:
+                local_dist = dist_sq
+                local_idx = np.tile(
+                    np.arange(s_start, s_end), (v_count, 1)
+                )
+
+            combined_dist = np.concatenate(
+                [best_dist_sq, local_dist], axis=1
+            )
+            combined_idx = np.concatenate(
+                [best_idx, local_idx], axis=1
+            )
+            final_part = np.argpartition(
+                combined_dist, k - 1, axis=1
+            )[:, :k]
+            best_dist_sq = np.take_along_axis(
+                combined_dist, final_part, axis=1
+            )
+            best_idx = np.take_along_axis(
+                combined_idx, final_part, axis=1
+            )
+
+        nn_dist = np.sqrt(np.maximum(best_dist_sq, 0.0))
+        weights = 1.0 / np.power(nn_dist + 1e-6, power)
+        weight_sum = weights.sum(axis=1, keepdims=True)
+        weights /= weight_sum
+
+        nn_colors = reliable_colors[best_idx]
+        out[v_start:v_end] = np.einsum(
+            "ij,ijk->ik", weights, nn_colors
+        )
+
+    return np.clip(out, 0.0, 1.0).astype(np.float32)
+
+
 def _transfer_gaussian_colors(
     mesh_vertices: np.ndarray,
     positions: np.ndarray,
@@ -220,12 +328,8 @@ def _transfer_gaussian_colors(
     vertex_count = len(mesh_vertices)
     gaussian_count = len(positions)
 
-    # Tiny/zero scales make the inverse covariance numerically unstable.
-    # PLY Gaussian scales are standard deviations, so their magnitude is used.
     safe_scales = np.maximum(np.abs(scales), 1e-6)
 
-    # Normalize first: PLY quaternions can have small numerical deviations
-    # from unit length. The rotation matrix formula assumes unit quaternions.
     quaternion_lengths = np.linalg.norm(rotations, axis=1)
     if np.any(quaternion_lengths <= 1e-12):
         bad_index = int(np.flatnonzero(quaternion_lengths <= 1e-12)[0])
@@ -236,25 +340,15 @@ def _transfer_gaussian_colors(
         [_quaternion_to_matrix(q) for q in normalized_rotations], axis=0
     )
 
-    # Confidence weight: opacity enters squared so that a barely visible
-    # splat (e.g. 5% opacity) contributes ~25x less per unit distance than a
-    # fully opaque one. Without this, a transparent floater sitting directly
-    # on a vertex out-competes opaque surface splats 2-3 sigma away and paints
-    # its saturated color onto the mesh, producing orange/blue patches that
-    # are invisible in the alpha-composited splat viewer.
     opacity_confidence = np.maximum(opacity, 0.0) ** 2
 
     scale_squared = safe_scales * safe_scales
-    # Diagonal of R diag(s^2) R^T: axis-aligned half extents of the
-    # rotated Gaussian support box.
     axis_variance = np.einsum(
         "nij,nj->ni", rotation_matrices * rotation_matrices, scale_squared
     )
     axis_extent = support_sigma * np.sqrt(np.maximum(axis_variance, 0.0))
     support_limit = support_sigma * support_sigma
 
-    # Include the full Gaussian support in the grid bounds. Using only center
-    # positions can clip support boxes at the outer edge of the point cloud.
     mins = np.min(positions - axis_extent, axis=0)
     maxs = np.max(positions + axis_extent, axis=0)
     side = max(float(np.max(maxs - mins)), 1e-9)
@@ -270,10 +364,6 @@ def _transfer_gaussian_colors(
         key = _cell_key(cell, grid_resolution)
         buckets.setdefault(key, []).append(vertex_index)
 
-    # Only covariance normals from clearly anisotropic splats are reliable.
-    # Nearly isotropic splats do not have a meaningful normal axis and must not
-    # inherit a hard orientation from the nearest mesh vertex: that rejects
-    # valid samples on curved regions and creates broad fallback-color patches.
     gaussian_normals = np.zeros((gaussian_count, 3), dtype=np.float64)
     normal_is_reliable = np.zeros(gaussian_count, dtype=bool)
     if mesh_normals is not None:
@@ -288,12 +378,9 @@ def _transfer_gaussian_colors(
             / reference_lengths[reliable_reference, None]
         )
 
-        # Every splat receives a local surface-orientation hint from the
-        # nearest reconstructed mesh vertex. This is important for isotropic
-        # splats, whose covariance has no meaningful shortest-axis normal.
-        # The hint is only used by the smooth angular weighting below; it is
-        # never a hard acceptance/rejection test.
-        gaussian_normals[reliable_reference] = normalized_reference[reliable_reference]
+        gaussian_normals[reliable_reference] = (
+            normalized_reference[reliable_reference]
+        )
         normal_is_reliable[reliable_reference] = True
 
         order = np.argsort(safe_scales, axis=1)
@@ -316,9 +403,6 @@ def _transfer_gaussian_colors(
                 covariance_normals,
                 normalized_reference[anisotropic_indices],
             )
-            # The covariance normal has an arbitrary sign; use it only when
-            # it agrees sufficiently with the nearest mesh normal. Otherwise
-            # retain the mesh-normal hint initialized above.
             use_covariance = valid_covariance & (np.abs(alignments) >= 0.5)
             if np.any(use_covariance):
                 selected = covariance_normals[use_covariance].copy()
@@ -327,7 +411,6 @@ def _transfer_gaussian_colors(
                 gaussian_normals[selected_indices] = selected
                 normal_is_reliable[selected_indices] = True
 
-    # Precompute each Gaussian's inverse covariance matrix.
     inverse_covariances = np.empty((gaussian_count, 3, 3), dtype=np.float64)
     for gaussian_index in range(gaussian_count):
         inverse_scale_squared = 1.0 / scale_squared[gaussian_index]
@@ -349,7 +432,9 @@ def _transfer_gaussian_colors(
         for x in range(int(low[0]), int(high[0]) + 1):
             for y in range(int(low[1]), int(high[1]) + 1):
                 for z in range(int(low[2]), int(high[2]) + 1):
-                    cell_vertices = buckets.get(_cell_key((x, y, z), grid_resolution))
+                    cell_vertices = buckets.get(
+                        _cell_key((x, y, z), grid_resolution)
+                    )
                     if cell_vertices:
                         candidate_lists.append(
                             np.asarray(cell_vertices, dtype=np.int64)
@@ -367,11 +452,17 @@ def _transfer_gaussian_colors(
         """Return vertex indices and confidence weights for one Gaussian."""
         confidence = opacity_confidence[gaussian_index]
         if confidence <= min_alpha:
-            return np.empty(0, dtype=np.int64), np.empty(0, dtype=np.float64)
+            return (
+                np.empty(0, dtype=np.int64),
+                np.empty(0, dtype=np.float64),
+            )
 
         candidates = candidate_vertices(gaussian_index)
         if candidates.size == 0:
-            return np.empty(0, dtype=np.int64), np.empty(0, dtype=np.float64)
+            return (
+                np.empty(0, dtype=np.int64),
+                np.empty(0, dtype=np.float64),
+            )
 
         delta = mesh_vertices[candidates] - positions[gaussian_index]
         mahalanobis = np.einsum(
@@ -382,26 +473,23 @@ def _transfer_gaussian_colors(
         )
         valid = np.isfinite(mahalanobis) & (mahalanobis <= support_limit)
         if not np.any(valid):
-            return np.empty(0, dtype=np.int64), np.empty(0, dtype=np.float64)
+            return (
+                np.empty(0, dtype=np.int64),
+                np.empty(0, dtype=np.float64),
+            )
 
         candidate_indices = candidates[valid]
         distances = np.maximum(mahalanobis[valid], 0.0)
 
-        # Softly attenuate contributions from differently oriented surfaces.
-        # Isotropic splats use their nearest-surface normal hint; reliable
-        # anisotropic splats use the covariance normal selected above. The
-        # smooth ramp avoids hard cut lines on curved areas.
         if mesh_normals is not None and normal_is_reliable[gaussian_index]:
             candidate_normals = mesh_normals[candidate_indices]
             normal_lengths = np.linalg.norm(candidate_normals, axis=1)
             has_normal = normal_lengths > 1e-12
             alignment = np.ones(len(candidate_indices), dtype=np.float64)
             alignment[has_normal] = (
-                candidate_normals[has_normal] @ gaussian_normals[gaussian_index]
+                candidate_normals[has_normal]
+                @ gaussian_normals[gaussian_index]
             ) / normal_lengths[has_normal]
-            # Opposite-facing samples are strongly attenuated while tangential
-            # samples remain partially supported. The broad soft ramp avoids
-            # the hard color boundaries caused by per-splat normal rejection.
             soft_start = -0.5
             normal_weight = np.clip(
                 (alignment - soft_start)
@@ -415,14 +503,13 @@ def _transfer_gaussian_colors(
 
         alpha_valid = np.isfinite(alpha) & (alpha > min_alpha)
         if not np.any(alpha_valid):
-            return np.empty(0, dtype=np.int64), np.empty(0, dtype=np.float64)
+            return (
+                np.empty(0, dtype=np.int64),
+                np.empty(0, dtype=np.float64),
+            )
 
         return candidate_indices[alpha_valid], alpha[alpha_valid]
 
-    # First pass: track the strongest contribution per vertex when relative
-    # pruning is requested (now the default). Pruning trailing weak weights
-    # stops transparent floaters from tinting vertices dominated by the
-    # opaque surface splats.
     max_alpha = np.zeros(vertex_count, dtype=np.float64)
     for gaussian_index in range(gaussian_count):
         indices, weights = valid_contributions(gaussian_index)
@@ -457,23 +544,20 @@ def _transfer_gaussian_colors(
         weighted_colors[contributed] / weight_sum[contributed, None]
     )
 
-    # Vertices outside every Gaussian support are sampled from the nearest
-    # sufficiently opaque source Gaussian. Copying a nearby mesh vertex can
-    # propagate one value across a wide region and create large flat color
-    # facets on curved surfaces. Preferring opaque splats keeps transparent
-    # floaters from becoming the fallback color at boundary vertices.
-    if np.any(~contributed):
+    fallback_count = int(np.sum(~contributed))
+    if _DEBUG_COLOR_TRANSFER and fallback_count > 0:
+        print(
+            f"[color_transfer] {fallback_count}/{vertex_count} vertices fell "
+            f"to fallback ({100.0 * fallback_count / vertex_count:.1f}%)"
+        )
+    if fallback_count > 0:
         fallback_indices = np.flatnonzero(~contributed)
-        reliable = opacity_confidence > 0.25
-        if np.any(reliable):
-            reliable_positions = positions[reliable]
-            reliable_colors = colors[reliable]
-        else:
-            reliable_positions = positions
-            reliable_colors = colors
-        nearest_grid = HashGrid(reliable_positions)
-        nearest = nearest_grid.query_nearest_batch(mesh_vertices[fallback_indices])
-        result[fallback_indices] = reliable_colors[nearest]
+        result[fallback_indices] = _interpolated_fallback_colors(
+            mesh_vertices[fallback_indices],
+            positions,
+            colors,
+            opacity_confidence,
+        )
 
     return np.clip(result, 0.0, 1.0).astype(np.float32)
 
@@ -510,7 +594,6 @@ def _suppress_isolated_color_outliers(
 
     min_consensus = max(int(min_consensus), 2)
 
-    # Build directed one-ring adjacency from the undirected mesh edge list.
     source = np.concatenate((edge_a, edge_b)).astype(np.int64, copy=False)
     target = np.concatenate((edge_b, edge_a)).astype(np.int64, copy=False)
     order = np.argsort(source, kind="stable")
@@ -523,7 +606,9 @@ def _suppress_isolated_color_outliers(
         return colors_linear.copy()
 
     row_starts = np.cumsum(degree, dtype=np.int64) - degree
-    slots = np.arange(len(source), dtype=np.int64) - np.repeat(row_starts, degree)
+    slots = np.arange(len(source), dtype=np.int64) - np.repeat(
+        row_starts, degree
+    )
     neighbors = np.zeros((vertex_count, max_degree), dtype=np.int64)
     neighbor_valid = np.zeros((vertex_count, max_degree), dtype=bool)
     neighbors[source, slots] = target
@@ -536,7 +621,6 @@ def _suppress_isolated_color_outliers(
         local_neighbors = neighbors[start:end]
         valid = neighbor_valid[start:end].copy()
 
-        # Do not let the outlier estimate cross a sharp geometric crease.
         alignment = np.einsum(
             "bkd,bd->bk", normals[local_neighbors], normals[start:end]
         )
@@ -550,7 +634,6 @@ def _suppress_isolated_color_outliers(
         neighbor_colors = colors_linear[active_neighbors].copy()
         neighbor_colors[~active_valid] = np.nan
 
-        # Component-wise median is robust to a small number of noisy neighbors.
         consensus = np.nanmedian(neighbor_colors, axis=1)
         neighbor_distance = np.linalg.norm(
             neighbor_colors - consensus[:, None, :], axis=2
@@ -631,7 +714,9 @@ def smooth_mesh_colors(
         raise PipelineError("colors contain NaN or infinite values")
 
     edge_parts = (faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]])
-    edges = np.unique(np.sort(np.concatenate(edge_parts, axis=0), axis=1), axis=0)
+    edges = np.unique(
+        np.sort(np.concatenate(edge_parts, axis=0), axis=1), axis=0
+    )
     if len(edges) == 0:
         return colors.copy()
     a, b = edges[:, 0], edges[:, 1]
@@ -641,23 +726,22 @@ def smooth_mesh_colors(
     if positive_lengths.size == 0:
         return colors.copy()
     median_edge = float(np.median(positive_lengths))
-    spatial_weight = np.exp(-0.5 * (edge_lengths / max(2.5 * median_edge, 1e-12)) ** 2)
+    spatial_weight = np.exp(
+        -0.5 * (edge_lengths / max(2.5 * median_edge, 1e-12)) ** 2
+    )
 
     if normals is None:
         normals = _compute_vertex_normals(vertices, faces)
     else:
         normals = _normalize_normals(normals, len(vertices))
-    normal_alignment = np.clip(np.einsum("ij,ij->i", normals[a], normals[b]), 0.0, 1.0)
+    normal_alignment = np.clip(
+        np.einsum("ij,ij->i", normals[a], normals[b]), 0.0, 1.0
+    )
     normal_weight = normal_alignment ** normal_power
     base_weight = spatial_weight * normal_weight
 
     current = srgb_to_linear(colors).astype(np.float64)
 
-    # First remove only isolated chromatic spikes whose one-ring neighbors
-    # strongly agree. The consensus requirement is two similarly oriented
-    # neighbors (instead of three) so the filter also fires on concave,
-    # high-curvature surfaces where transfer speckles cluster; the alignment
-    # gate is lowered accordingly but still keeps creases protected.
     current = _suppress_isolated_color_outliers(
         current,
         a,
@@ -673,8 +757,12 @@ def smooth_mesh_colors(
     sigma_squared = float(color_sigma) ** 2
     for _ in range(int(iterations)):
         color_delta = current[a] - current[b]
-        color_distance_squared = np.einsum("ij,ij->i", color_delta, color_delta)
-        color_weight = np.exp(-0.5 * color_distance_squared / sigma_squared)
+        color_distance_squared = np.einsum(
+            "ij,ij->i", color_delta, color_delta
+        )
+        color_weight = np.exp(
+            -0.5 * color_distance_squared / sigma_squared
+        )
         weights = base_weight * color_weight
 
         sums = np.zeros_like(current)
@@ -692,7 +780,9 @@ def smooth_mesh_colors(
             + strength * averages[valid]
         )
 
-    return linear_to_srgb(np.clip(current, 0.0, 1.0)).astype(np.float32)
+    return linear_to_srgb(
+        np.clip(current, 0.0, 1.0)
+    ).astype(np.float32)
 
 
 def _compute_vertex_normals(
@@ -706,7 +796,9 @@ def _compute_vertex_normals(
     if faces.size == 0:
         raise PipelineError("mesh_faces is empty; cannot compute vertex normals")
     if np.any(faces < 0) or np.any(faces >= len(vertices)):
-        raise PipelineError("mesh_faces contains vertex indices outside mesh_vertices")
+        raise PipelineError(
+            "mesh_faces contains vertex indices outside mesh_vertices"
+        )
 
     triangles = vertices[faces]
     face_normals = np.cross(
@@ -736,7 +828,9 @@ def _normalize_normals(normals: np.ndarray, expected_count: int) -> np.ndarray:
     return normalized
 
 
-def _cell_key(cell: np.ndarray | tuple[int, int, int], resolution: int) -> int:
+def _cell_key(
+    cell: np.ndarray | tuple[int, int, int], resolution: int
+) -> int:
     x, y, z = (int(cell[0]), int(cell[1]), int(cell[2]))
     return (x * resolution + y) * resolution + z
 
@@ -746,7 +840,9 @@ def _quaternion_to_matrix(q: np.ndarray) -> np.ndarray:
     q = np.asarray(q, dtype=np.float64)
     length = float(np.linalg.norm(q))
     if not np.isfinite(length) or length <= 1e-12:
-        raise PipelineError("Cannot convert a zero-length or invalid quaternion")
+        raise PipelineError(
+            "Cannot convert a zero-length or invalid quaternion"
+        )
     w, x, y, z = q / length
 
     return np.array(

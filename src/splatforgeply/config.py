@@ -11,10 +11,10 @@ class ConversionOptions:
 
     # Output
     mode: str = "vertex"          # "vertex" or "bake"
-    texture_size: int = 1024
+    texture_size: int = 18432  # Only used in bake mode
 
     # Gaussian-aware reconstruction
-    voxel_resolution: int = 984
+    voxel_resolution: int = 576
     support_sigma: float = 3.0
     opacity_threshold: float = 0.05
     smooth_sigma: float = 0.0

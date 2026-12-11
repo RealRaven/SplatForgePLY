@@ -55,7 +55,7 @@ def voxelize(
 
 def voxelize_gaussians(
     gaussians: GaussianSplat,
-    resolution: int = 984,
+    resolution: int = 576,
     *,
     support_sigma: float = 3.0,
     padding: float = 0.0,
