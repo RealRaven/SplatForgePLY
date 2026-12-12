@@ -1,21 +1,19 @@
-"""Gaussian-weighted sRGB color transfer onto reconstructed mesh vertices.
+"""Nearest-Gaussian sRGB color transfer onto reconstructed mesh vertices.
 
-Color is reconstructed as a smooth normalized blend of Gaussian contributions.
-Contributions are confidence-weighted by opacity so that low-opacity "floater"
-splats cannot dominate a vertex merely because they sit close to it; this
-removes the saturated orange/blue patches that transparent reconstruction
-artifacts previously painted onto opaque surfaces.
+The original covariance/opacity/normal contribution rules determine whether a
+mesh vertex is covered by the main transfer path. Covered vertices receive the
+color of their globally nearest source Gaussian. Uncovered vertices retain the
+existing opacity-aware multi-neighbor fallback. This preserves the successful
+direct-nearest color selection without allowing distant overlapping Gaussian
+contributions to darken or contaminate covered mesh vertices.
 
-Optional mesh normals softly reduce contributions from opposite-facing surfaces;
-nearly isotropic splats use the nearest reconstructed surface normal as a local
-orientation hint, while reliable anisotropic splats prefer their covariance normal.
-Relative contribution pruning prunes trailing low-confidence contributions by
-default. Isolated color-outlier suppression accepts smaller consensus groups so
-that it also fires in concave, high-curvature regions where speckles cluster.
+The covariance, opacity, normal, and relative-contribution checks are retained
+to classify vertices as covered by the main path. They do not blend colors.
+Uncovered vertices retain the existing opacity-aware multi-neighbor fallback.
 
 All colors handled by the public functions are sRGB/display RGB, matching the
-``GaussianSplat.colors`` produced by the PLY reader. Blending happens in sRGB
-space; :func:`smooth_mesh_colors` converts to linear light internally for
+``GaussianSplat.colors`` produced by the PLY reader. The fallback blends in
+sRGB space; :func:`smooth_mesh_colors` converts to linear light internally for
 filtering and returns sRGB.
 """
 
@@ -324,7 +322,7 @@ def _transfer_gaussian_colors(
     relative_alpha_threshold: float,
     min_normal_alignment: float,
 ) -> np.ndarray:
-    """Blend local Gaussian colors with optional surface-aware weighting."""
+    """Classify covered vertices, then sample their globally nearest splat."""
     vertex_count = len(mesh_vertices)
     gaussian_count = len(positions)
 
@@ -516,8 +514,17 @@ def _transfer_gaussian_colors(
         if indices.size:
             np.maximum.at(max_alpha, indices, weights)
 
-    weight_sum = np.zeros(vertex_count, dtype=np.float64)
-    weighted_colors = np.zeros((vertex_count, 3), dtype=np.float64)
+    # Determine which vertices have at least one contribution accepted by
+    # the original covariance/opacity/normal/pruning rules. Keep this mask as
+    # the boundary between the main path and the existing uncovered-vertex
+    # fallback, but do not average the accepted Gaussian colors.
+    #
+    # The validated experiment showed that direct nearest-Gaussian colors
+    # remove the dark marks on vertices covered by the main path. The likely
+    # issue is that a mesh vertex's nearest source Gaussian can lie outside
+    # that Gaussian's covariance support, while a different, larger Gaussian
+    # is accepted and then supplies a misleading blended color.
+    contributed = np.zeros(vertex_count, dtype=bool)
 
     for gaussian_index in range(gaussian_count):
         indices, weights = valid_contributions(gaussian_index)
@@ -529,29 +536,32 @@ def _transfer_gaussian_colors(
             if not np.any(keep):
                 continue
             indices = indices[keep]
-            weights = weights[keep]
 
-        np.add.at(weight_sum, indices, weights)
-        np.add.at(
-            weighted_colors,
-            indices,
-            weights[:, None] * colors[gaussian_index][None, :],
-        )
+        contributed[indices] = True
 
     result = np.empty((vertex_count, 3), dtype=np.float64)
-    contributed = weight_sum > 0.0
-    result[contributed] = (
-        weighted_colors[contributed] / weight_sum[contributed, None]
-    )
 
-    fallback_count = int(np.sum(~contributed))
+    # Main path: use the globally nearest source Gaussian, exactly as in the
+    # successful direct-nearest experiment. Do not restrict this lookup to
+    # Gaussians that passed the covariance support test; the mask above only
+    # determines which vertices belong to this main path.
+    if np.any(contributed):
+        nearest_grid = HashGrid(positions)
+        nearest_indices = nearest_grid.query_nearest_batch(
+            mesh_vertices[contributed]
+        )
+        result[contributed] = colors[nearest_indices]
+
+    # Preserve the existing fallback unchanged for vertices that received no
+    # accepted main-path contribution.
+    fallback_indices = np.flatnonzero(~contributed)
+    fallback_count = len(fallback_indices)
     if _DEBUG_COLOR_TRANSFER and fallback_count > 0:
         print(
             f"[color_transfer] {fallback_count}/{vertex_count} vertices fell "
-            f"to fallback ({100.0 * fallback_count / vertex_count:.1f}%)"
+            f"to fallback ({100.0 * fallback_count / max(vertex_count, 1):.1f}%)"
         )
     if fallback_count > 0:
-        fallback_indices = np.flatnonzero(~contributed)
         result[fallback_indices] = _interpolated_fallback_colors(
             mesh_vertices[fallback_indices],
             positions,
