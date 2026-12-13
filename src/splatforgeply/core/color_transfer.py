@@ -218,94 +218,30 @@ def _interpolated_fallback_colors(
     vertex_chunk_size: int = 512,
     splat_chunk_size: int = 16384,
 ) -> np.ndarray:
-    """Blend K nearest reliable splats by inverse-distance^power weighting.
+    """Use the globally nearest source Gaussian for uncovered mesh vertices.
 
-    Used for mesh vertices whose normals face away from all nearby splats
-    (typically the backside of a one-sided splat scene reconstructed as a
-    thin mesh shell). The previous version randomly subsampled the reliable
-    splats before querying, which destroyed local density and made adjacent
-    vertices pick distant, unrelated splats. The result was severe salt-and-
-    pepper noise that alternated between local and distant colors.
+    The stage diagnostics showed that the main path already produces colors
+    identical to direct-nearest sampling, while the only observed color
+    differences occur in vertices handled by this fallback. The previous
+    fallback excluded low-opacity splats and blended up to eight remaining
+    candidates, which could substitute a different source color.
 
-    This version processes the *full* reliable splat set in blocks so memory
-    stays bounded, while K-NN remains exact. Weights use ``1 / d^power`` with
-    a high default power so that when one splat is much closer than the rest
-    the behaviour still matches pure nearest-neighbor; similarly distant
-    candidates are blended evenly so local color gradients survive.
+    This fallback now uses the same direct-nearest rule as the proven main
+    path. Keyword arguments are retained for compatibility with existing
+    internal callers, but are intentionally unused.
     """
+    del opacity_confidence, k, power, min_opacity_confidence
+    del vertex_chunk_size, splat_chunk_size
+
     if len(vertices) == 0:
         return np.zeros((0, 3), dtype=np.float32)
-
-    reliable_mask = opacity_confidence > min_opacity_confidence
-    if not np.any(reliable_mask):
-        reliable_mask = np.ones(len(positions), dtype=bool)
-
-    reliable_positions = positions[reliable_mask]
-    reliable_colors = colors[reliable_mask]
-    n_reliable = len(reliable_positions)
-    if n_reliable == 0:
-        return np.zeros((len(vertices), 3), dtype=np.float32)
-
-    k = min(k, n_reliable)
-    out = np.empty((len(vertices), 3), dtype=np.float32)
-
-    for v_start in range(0, len(vertices), vertex_chunk_size):
-        v_end = min(v_start + vertex_chunk_size, len(vertices))
-        v_chunk = vertices[v_start:v_end]
-        v_count = len(v_chunk)
-
-        # Running top-k state for this chunk of query vertices.
-        best_dist_sq = np.full((v_count, k), np.inf, dtype=np.float64)
-        best_idx = np.zeros((v_count, k), dtype=np.int64)
-
-        for s_start in range(0, n_reliable, splat_chunk_size):
-            s_end = min(s_start + splat_chunk_size, n_reliable)
-            s_pos = reliable_positions[s_start:s_end]
-            s_count = len(s_pos)
-
-            diff = v_chunk[:, None, :] - s_pos[None, :, :]
-            dist_sq = np.einsum("ijk,ijk->ij", diff, diff)
-
-            # Reduce this splat block to its own top-k before merging with
-            # the running best. Keeps intermediate arrays small regardless
-            # of how many reliable splats exist.
-            if s_count > k:
-                local_part = np.argpartition(dist_sq, k - 1, axis=1)[:, :k]
-                local_dist = np.take_along_axis(dist_sq, local_part, axis=1)
-                local_idx = s_start + local_part
-            else:
-                local_dist = dist_sq
-                local_idx = np.tile(
-                    np.arange(s_start, s_end), (v_count, 1)
-                )
-
-            combined_dist = np.concatenate(
-                [best_dist_sq, local_dist], axis=1
-            )
-            combined_idx = np.concatenate(
-                [best_idx, local_idx], axis=1
-            )
-            final_part = np.argpartition(
-                combined_dist, k - 1, axis=1
-            )[:, :k]
-            best_dist_sq = np.take_along_axis(
-                combined_dist, final_part, axis=1
-            )
-            best_idx = np.take_along_axis(
-                combined_idx, final_part, axis=1
-            )
-
-        nn_dist = np.sqrt(np.maximum(best_dist_sq, 0.0))
-        weights = 1.0 / np.power(nn_dist + 1e-6, power)
-        weight_sum = weights.sum(axis=1, keepdims=True)
-        weights /= weight_sum
-
-        nn_colors = reliable_colors[best_idx]
-        out[v_start:v_end] = np.einsum(
-            "ij,ijk->ik", weights, nn_colors
+    if len(positions) == 0:
+        raise PipelineError(
+            "Cannot transfer fallback colors from an empty splat cloud"
         )
 
-    return np.clip(out, 0.0, 1.0).astype(np.float32)
+    nearest = HashGrid(positions).query_nearest_batch(vertices)
+    return np.clip(colors[nearest], 0.0, 1.0).astype(np.float32)
 
 
 def _transfer_gaussian_colors(
