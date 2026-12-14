@@ -1,20 +1,12 @@
 """Nearest-Gaussian sRGB color transfer onto reconstructed mesh vertices.
 
-The original covariance/opacity/normal contribution rules determine whether a
-mesh vertex is covered by the main transfer path. Covered vertices receive the
-color of their globally nearest source Gaussian. Uncovered vertices retain the
-existing opacity-aware multi-neighbor fallback. This preserves the successful
-direct-nearest color selection without allowing distant overlapping Gaussian
-contributions to darken or contaminate covered mesh vertices.
-
-The covariance, opacity, normal, and relative-contribution checks are retained
-to classify vertices as covered by the main path. They do not blend colors.
-Uncovered vertices retain the existing opacity-aware multi-neighbor fallback.
-
-All colors handled by the public functions are sRGB/display RGB, matching the
-``GaussianSplat.colors`` produced by the PLY reader. The fallback blends in
-sRGB space; :func:`smooth_mesh_colors` converts to linear light internally for
-filtering and returns sRGB.
+Vertices covered by the main transfer path receive the color of their
+globally nearest *trusted* Gaussian, and uncovered vertices use the same rule.
+A Gaussian is trusted when its opacity is at least ``min_splat_opacity``;
+low-opacity floaters, bright bloom splats, and other training artifacts are
+excluded from the nearest-lookup pool so they can never win a vertex by pure
+proximity. The coverage tests themselves remain the original covariance/
+opacity/normal/pruning rules and are never used to blend colors.
 """
 
 from __future__ import annotations
@@ -32,6 +24,10 @@ _DEBUG_COLOR_TRANSFER = (
     os.environ.get("SPLATFORGEPLY_DEBUG_COLOR_TRANSFER") == "1"
 )
 
+# Minimum opacity for a Gaussian to be considered a trustworthy color source.
+# Splats below this are treated as floaters/bloom artifacts and are excluded
+# from all nearest-neighbor color lookups.
+_DEFAULT_MIN_SPLAT_OPACITY = 0.05
 
 def transfer_colors(
     mesh_vertices: np.ndarray,
@@ -47,6 +43,7 @@ def transfer_colors(
     min_alpha: float = 1e-4,
     relative_alpha_threshold: float = 0.1,
     min_normal_alignment: float = 0.35,
+    min_splat_opacity: float = _DEFAULT_MIN_SPLAT_OPACITY,
 ) -> np.ndarray:
     """Transfer source sRGB/display RGB colors to mesh vertices.
 
@@ -54,7 +51,7 @@ def transfer_colors(
         mesh_vertices: Mesh vertex positions, shape ``(V, 3)``.
         splat_positions: Gaussian centers, shape ``(N, 3)``.
         splat_colors: sRGB/display RGB colors, shape ``(N, 3)``. These are the
-            decoded colors from ``GaussianSplat.colors``; they are blended in
+            decoded colors from ``GaussianSplat.colors``; they are sampled in
             sRGB space and must not be converted to linear light beforehand.
         splat_scales: Positive Gaussian standard deviations, shape ``(N, 3)``.
         splat_rotations: Gaussian quaternions in ``(w, x, y, z)`` order,
@@ -73,12 +70,15 @@ def transfer_colors(
             out-competed by the opacity confidence weighting.
         relative_alpha_threshold: Contribution pruning threshold. Values
             greater than zero discard weights below this fraction of the
-            strongest contribution at a vertex. Pruning trailing weak
-            contributions keeps transparent floaters from tinting a vertex
-            whose surface is dominated by opaque splats.
+            strongest contribution at a vertex.
         min_normal_alignment: Minimum signed dot product between a mesh
             normal and an oriented flattened-Gaussian normal. Values are in [0, 1].
             This filter is used only when mesh normals are available.
+        min_splat_opacity: Minimum opacity for a Gaussian to be used as a
+            color source. Splats below this opacity are excluded from the
+            nearest-neighbor lookups for both the main path and the fallback,
+            so bright low-opacity training artifacts (speckle sources) can
+            never supply a vertex color. Set to 0.0 to disable the filter.
 
     Returns:
         sRGB vertex colors as ``float32`` with shape ``(V, 3)``.
@@ -127,6 +127,8 @@ def transfer_colors(
         raise PipelineError("relative_alpha_threshold must be in [0, 1]")
     if not np.isfinite(min_normal_alignment) or not 0.0 <= min_normal_alignment <= 1.0:
         raise PipelineError("min_normal_alignment must be in [0, 1]")
+    if not np.isfinite(min_splat_opacity) or min_splat_opacity < 0.0:
+        raise PipelineError("min_splat_opacity must be a finite value >= 0")
 
     if mesh_normals is not None and mesh_faces is not None:
         raise PipelineError("Pass mesh_normals or mesh_faces, not both")
@@ -175,8 +177,8 @@ def transfer_colors(
         min_alpha=min_alpha,
         relative_alpha_threshold=relative_alpha_threshold,
         min_normal_alignment=min_normal_alignment,
+        min_splat_opacity=min_splat_opacity,
     )
-
 
 def transfer_gaussian_colors(
     mesh_vertices: np.ndarray,
@@ -188,6 +190,7 @@ def transfer_gaussian_colors(
     min_alpha: float = 1e-4,
     relative_alpha_threshold: float = 0.1,
     min_normal_alignment: float = 0.35,
+    min_splat_opacity: float = _DEFAULT_MIN_SPLAT_OPACITY,
 ) -> np.ndarray:
     """Convenience wrapper accepting a decoded ``GaussianSplat`` object."""
     return transfer_colors(
@@ -203,14 +206,14 @@ def transfer_gaussian_colors(
         min_alpha=min_alpha,
         relative_alpha_threshold=relative_alpha_threshold,
         min_normal_alignment=min_normal_alignment,
+        min_splat_opacity=min_splat_opacity,
     )
-
 
 def _interpolated_fallback_colors(
     vertices: np.ndarray,
     positions: np.ndarray,
     colors: np.ndarray,
-    opacity_confidence: np.ndarray,
+    trusted_mask: np.ndarray,
     *,
     k: int = 8,
     power: float = 8.0,
@@ -218,31 +221,30 @@ def _interpolated_fallback_colors(
     vertex_chunk_size: int = 512,
     splat_chunk_size: int = 16384,
 ) -> np.ndarray:
-    """Use the globally nearest source Gaussian for uncovered mesh vertices.
+    """Color uncovered vertices from their globally nearest trusted splat.
 
-    The stage diagnostics showed that the main path already produces colors
-    identical to direct-nearest sampling, while the only observed color
-    differences occur in vertices handled by this fallback. The previous
-    fallback excluded low-opacity splats and blended up to eight remaining
-    candidates, which could substitute a different source color.
-
-    This fallback now uses the same direct-nearest rule as the proven main
-    path. Keyword arguments are retained for compatibility with existing
-    internal callers, but are intentionally unused.
+    Uncovered vertices receive the color of the closest Gaussian that passed
+    the opacity trust filter, mirroring the main path's selection rule. This
+    prevents bright low-opacity floaters from stamping speckles onto vertices
+    that have no validated coverage. Keyword arguments are retained for
+    compatibility with existing internal callers, but are intentionally
+    unused.
     """
-    del opacity_confidence, k, power, min_opacity_confidence
+    del k, power, min_opacity_confidence
     del vertex_chunk_size, splat_chunk_size
 
     if len(vertices) == 0:
         return np.zeros((0, 3), dtype=np.float32)
-    if len(positions) == 0:
-        raise PipelineError(
-            "Cannot transfer fallback colors from an empty splat cloud"
-        )
 
-    nearest = HashGrid(positions).query_nearest_batch(vertices)
-    return np.clip(colors[nearest], 0.0, 1.0).astype(np.float32)
+    trusted_indices = np.flatnonzero(trusted_mask)
+    if trusted_indices.size == 0:
+        # Degenerate case: every splat failed the trust filter. Fall back to
+        # the unrestricted nearest lookup rather than failing the transfer.
+        nearest = HashGrid(positions).query_nearest_batch(vertices)
+        return np.clip(colors[nearest], 0.0, 1.0).astype(np.float32)
 
+    nearest = HashGrid(positions[trusted_indices]).query_nearest_batch(vertices)
+    return np.clip(colors[trusted_indices[nearest]], 0.0, 1.0).astype(np.float32)
 
 def _transfer_gaussian_colors(
     mesh_vertices: np.ndarray,
@@ -257,12 +259,28 @@ def _transfer_gaussian_colors(
     min_alpha: float,
     relative_alpha_threshold: float,
     min_normal_alignment: float,
+    min_splat_opacity: float,
 ) -> np.ndarray:
-    """Classify covered vertices, then sample their globally nearest splat."""
+    """Classify covered vertices, then sample their nearest trusted splat."""
     vertex_count = len(mesh_vertices)
     gaussian_count = len(positions)
 
     safe_scales = np.maximum(np.abs(scales), 1e-6)
+
+    # Trust filter: exclude low-opacity splats (floaters, bloom, bright
+    # training artifacts) from every color-source lookup below. This is the
+    # primary defense against the speckles observed when unrestricted
+    # nearest-neighbor lookups let a stray bright splat win a vertex purely
+    # by proximity.
+    trusted_mask = np.maximum(opacity, 0.0) >= min_splat_opacity
+    if not np.any(trusted_mask):
+        trusted_mask = np.ones(gaussian_count, dtype=bool)
+    if _DEBUG_COLOR_TRANSFER:
+        excluded = gaussian_count - int(np.count_nonzero(trusted_mask))
+        print(
+            f"[color_transfer] excluded {excluded}/{gaussian_count} splats "
+            f"below opacity {min_splat_opacity:g}"
+        )
 
     quaternion_lengths = np.linalg.norm(rotations, axis=1)
     if np.any(quaternion_lengths <= 1e-12):
@@ -452,14 +470,8 @@ def _transfer_gaussian_colors(
 
     # Determine which vertices have at least one contribution accepted by
     # the original covariance/opacity/normal/pruning rules. Keep this mask as
-    # the boundary between the main path and the existing uncovered-vertex
-    # fallback, but do not average the accepted Gaussian colors.
-    #
-    # The validated experiment showed that direct nearest-Gaussian colors
-    # remove the dark marks on vertices covered by the main path. The likely
-    # issue is that a mesh vertex's nearest source Gaussian can lie outside
-    # that Gaussian's covariance support, while a different, larger Gaussian
-    # is accepted and then supplies a misleading blended color.
+    # the boundary between the main path and the uncovered-vertex fallback,
+    # but do not average the accepted Gaussian colors.
     contributed = np.zeros(vertex_count, dtype=bool)
 
     for gaussian_index in range(gaussian_count):
@@ -477,19 +489,21 @@ def _transfer_gaussian_colors(
 
     result = np.empty((vertex_count, 3), dtype=np.float64)
 
-    # Main path: use the globally nearest source Gaussian, exactly as in the
-    # successful direct-nearest experiment. Do not restrict this lookup to
-    # Gaussians that passed the covariance support test; the mask above only
-    # determines which vertices belong to this main path.
+    # Main path: use the globally nearest *trusted* source Gaussian. The
+    # trust filter (min_splat_opacity) keeps bright low-opacity floaters out
+    # of the lookup pool, which is what produced the yellow speckles when the
+    # lookup was unrestricted. Coverage classification is kept separate from
+    # this lookup; it only decides which vertices take the main path.
+    trusted_indices = np.flatnonzero(trusted_mask)
     if np.any(contributed):
-        nearest_grid = HashGrid(positions)
-        nearest_indices = nearest_grid.query_nearest_batch(
+        nearest_grid = HashGrid(positions[trusted_indices])
+        nearest_local = nearest_grid.query_nearest_batch(
             mesh_vertices[contributed]
         )
-        result[contributed] = colors[nearest_indices]
+        result[contributed] = colors[trusted_indices[nearest_local]]
 
-    # Preserve the existing fallback unchanged for vertices that received no
-    # accepted main-path contribution.
+    # Fallback for vertices that received no accepted main-path
+    # contribution: same nearest-trusted rule over the same trusted pool.
     fallback_indices = np.flatnonzero(~contributed)
     fallback_count = len(fallback_indices)
     if _DEBUG_COLOR_TRANSFER and fallback_count > 0:
@@ -502,11 +516,10 @@ def _transfer_gaussian_colors(
             mesh_vertices[fallback_indices],
             positions,
             colors,
-            opacity_confidence,
+            trusted_mask,
         )
 
     return np.clip(result, 0.0, 1.0).astype(np.float32)
-
 
 def _suppress_isolated_color_outliers(
     colors_linear: np.ndarray,
@@ -605,7 +618,6 @@ def _suppress_isolated_color_outliers(
 
     return result
 
-
 def smooth_mesh_colors(
     vertices: np.ndarray,
     faces: np.ndarray,
@@ -661,7 +673,7 @@ def smooth_mesh_colors(
 
     edge_parts = (faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]])
     edges = np.unique(
-        np.sort(np.concatenate(edge_parts, axis=0), axis=1), axis=0
+        np.sort(np.concatenate(edge_parts, axis=0), axis=0), axis=0
     )
     if len(edges) == 0:
         return colors.copy()
@@ -693,10 +705,10 @@ def smooth_mesh_colors(
         a,
         b,
         normals,
-        base_threshold=0.08,
-        dispersion_multiplier=1.5,
-        strength=0.65,
-        normal_alignment=0.25,
+        base_threshold=0.06,
+        dispersion_multiplier=1.2,
+        strength=0.8,
+        normal_alignment=0.2,
         min_consensus=2,
     )
 
@@ -730,7 +742,6 @@ def smooth_mesh_colors(
         np.clip(current, 0.0, 1.0)
     ).astype(np.float32)
 
-
 def _compute_vertex_normals(
     vertices: np.ndarray,
     faces: np.ndarray,
@@ -756,7 +767,6 @@ def _compute_vertex_normals(
         np.add.at(vertex_normals, faces[:, corner], face_normals)
     return _normalize_normals(vertex_normals, len(vertices))
 
-
 def _normalize_normals(normals: np.ndarray, expected_count: int) -> np.ndarray:
     """Validate and normalize a per-vertex normal array."""
     normals = np.asarray(normals, dtype=np.float64)
@@ -773,13 +783,11 @@ def _normalize_normals(normals: np.ndarray, expected_count: int) -> np.ndarray:
     normalized[valid] = normals[valid] / lengths[valid, None]
     return normalized
 
-
 def _cell_key(
     cell: np.ndarray | tuple[int, int, int], resolution: int
 ) -> int:
     x, y, z = (int(cell[0]), int(cell[1]), int(cell[2]))
     return (x * resolution + y) * resolution + z
-
 
 def _quaternion_to_matrix(q: np.ndarray) -> np.ndarray:
     """Convert a normalized (w, x, y, z) quaternion to a 3x3 matrix."""
