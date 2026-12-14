@@ -33,10 +33,12 @@ class SettingsPanel(ctk.CTkFrame):
 
         tab_out = self.tabview.add("Output")
         tab_mesh = self.tabview.add("Mesh")
+        tab_colors = self.tabview.add("Colors")
         tab_rot = self.tabview.add("Transform")
 
         self._build_output_tab(tab_out)
         self._build_mesh_tab(tab_mesh)
+        self._build_color_tab(tab_colors)
         self._build_rotation_tab(tab_rot)
 
     def _build_output_tab(self, parent):
@@ -104,6 +106,22 @@ class SettingsPanel(ctk.CTkFrame):
             fg_color=theme.ACCENT_CYAN,
             text_color=theme.TEXT_MAIN,
         ).pack(anchor="w", padx=10, pady=(15, 5))
+
+        self.save_steps_var = ctk.BooleanVar(value=False)
+        ctk.CTkCheckBox(
+            parent,
+            text="Save intermediate pipeline steps",
+            variable=self.save_steps_var,
+            fg_color=theme.ACCENT_CYAN,
+            text_color=theme.TEXT_MAIN,
+        ).pack(anchor="w", padx=10, pady=(10, 5))
+        ctk.CTkLabel(
+            parent,
+            text="Creates a *_steps folder next to the input PLY.",
+            text_color=theme.TEXT_MUTED,
+            wraplength=300,
+            justify="left",
+        ).pack(anchor="w", padx=10, pady=(0, 5))
 
     def _build_mesh_tab(self, parent):
         ctk.CTkLabel(
@@ -202,6 +220,78 @@ class SettingsPanel(ctk.CTkFrame):
         )
         self.mesh_smooth_val.pack(anchor="e", padx=10)
 
+    def _build_color_tab(self, parent):
+        """Build controls for surface color smoothing."""
+
+        ctk.CTkLabel(
+            parent, text="Color Smoothing Passes", text_color=theme.TEXT_MUTED
+        ).pack(anchor="w", padx=10, pady=(12, 0))
+        self.color_iterations_slider = ctk.CTkSlider(
+            parent, from_=0, to=8, number_of_steps=8,
+            progress_color=theme.ACCENT_PINK,
+            button_color=theme.TEXT_MAIN,
+            command=lambda value: self.color_iterations_val.configure(
+                text=str(int(round(value)))
+            ),
+        )
+        self.color_iterations_slider.set(2)
+        self.color_iterations_slider.pack(fill="x", padx=10, pady=(0, 5))
+        self.color_iterations_val = ctk.CTkLabel(
+            parent, text="2", text_color=theme.ACCENT_CYAN,
+            font=ctk.CTkFont(weight="bold"),
+        )
+        self.color_iterations_val.pack(anchor="e", padx=10)
+
+        ctk.CTkLabel(
+            parent, text="Smoothing Strength", text_color=theme.TEXT_MUTED
+        ).pack(anchor="w", padx=10, pady=(10, 0))
+        self.color_strength_slider = ctk.CTkSlider(
+            parent, from_=0.0, to=1.0, number_of_steps=20,
+            progress_color=theme.ACCENT_PINK,
+            button_color=theme.TEXT_MAIN,
+            command=lambda value: self.color_strength_val.configure(
+                text=f"{value:.2f}"
+            ),
+        )
+        self.color_strength_slider.set(0.45)
+        self.color_strength_slider.pack(fill="x", padx=10, pady=(0, 5))
+        self.color_strength_val = ctk.CTkLabel(
+            parent, text="0.45", text_color=theme.ACCENT_CYAN,
+            font=ctk.CTkFont(weight="bold"),
+        )
+        self.color_strength_val.pack(anchor="e", padx=10)
+
+        ctk.CTkLabel(
+            parent, text="Color Detail Preservation", text_color=theme.TEXT_MUTED
+        ).pack(anchor="w", padx=10, pady=(10, 0))
+        self.color_sigma_slider = ctk.CTkSlider(
+            parent, from_=0.1, to=1.5, number_of_steps=28,
+            progress_color=theme.ACCENT_PINK,
+            button_color=theme.TEXT_MAIN,
+            command=lambda value: self.color_sigma_val.configure(
+                text=f"{value:.2f}"
+            ),
+        )
+        self.color_sigma_slider.set(0.5)
+        self.color_sigma_slider.pack(fill="x", padx=10, pady=(0, 5))
+        self.color_sigma_val = ctk.CTkLabel(
+            parent, text="0.50", text_color=theme.ACCENT_CYAN,
+            font=ctk.CTkFont(weight="bold"),
+        )
+        self.color_sigma_val.pack(anchor="e", padx=10)
+
+        ctk.CTkLabel(
+            parent,
+            text=(
+                "More passes and strength reduce isolated color noise. "
+                "The detail setting controls how readily different colors "
+                "blend; lower values preserve sharper color boundaries."
+            ),
+            text_color=theme.TEXT_MUTED,
+            wraplength=300,
+            justify="left",
+        ).pack(anchor="w", padx=10, pady=(12, 5))
+
     def _build_rotation_tab(self, parent):
         self.rot_sliders = {}
         for axis in ["X", "Y", "Z"]:
@@ -239,6 +329,10 @@ class SettingsPanel(ctk.CTkFrame):
             "opacity_threshold": float(self.level_slider.get()),
             "support_sigma": 3.0,
             "mesh_smoothing": int(self.mesh_smooth_slider.get()),
+            "color_smoothing_iterations": int(round(self.color_iterations_slider.get())),
+            "color_smoothing_strength": float(self.color_strength_slider.get()),
+            "color_smoothing_sigma": float(self.color_sigma_slider.get()),
+            "save_pipeline_steps": bool(self.save_steps_var.get()),
             "rotation_x": float(self.rot_sliders["X"].get()),
             "rotation_y": float(self.rot_sliders["Y"].get()),
             "rotation_z": float(self.rot_sliders["Z"].get()),

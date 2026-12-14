@@ -151,3 +151,30 @@ def test_pipeline_with_rotation(tmp_path, dense_cube_cloud):
     
     gltf = _validate_glb(glb_bytes)
     assert len(gltf["meshes"]) == 1
+
+def test_pipeline_exports_intermediate_steps(tmp_path, dense_cube_cloud):
+    positions, colors = dense_cube_cloud
+    ply = tmp_path / "debug_cube.ply"
+    write_ply_binary(str(ply), positions, colors)
+
+    convert(
+        str(ply),
+        output_path=None,
+        voxel_resolution=16,
+        save_pipeline_steps=True,
+        mode="vertex",
+    )
+
+    steps = tmp_path / "debug_cube_steps"
+    expected = [
+        "01_gaussian_input.npz",
+        "02_density_field.npz",
+        "03_surface_raw.ply",
+        "04_mesh_cleaned.ply",
+        "05_mesh_smoothed.ply",
+        "07_vertex_colors_final.ply",
+        "07_vertex_colors_final.npz",
+        "10_final_output.glb",
+    ]
+    for filename in expected:
+        assert (steps / filename).is_file(), filename

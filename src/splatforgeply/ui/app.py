@@ -213,7 +213,12 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         self.btn_convert.configure(state="normal", text="REGENERATE PREVIEW")
         self.btn_autotune.configure(state="normal")
         self.btn_save.configure(state="normal")
-        self.status_lbl.configure(text="● Preview Ready", text_color=theme.ACCENT_CYAN)
+        if self.settings.save_steps_var.get():
+            steps_path = self.input_path.with_name(f"{self.input_path.stem}_steps")
+            status = f"● Preview Ready · Steps saved: {steps_path.name}"
+        else:
+            status = "● Preview Ready"
+        self.status_lbl.configure(text=status, text_color=theme.ACCENT_CYAN)
         self.preview.set_mesh(verts, faces, colors)
 
     def _on_error(self, msg):

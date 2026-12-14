@@ -27,6 +27,14 @@ class ConversionOptions:
     min_face_ratio: float = 0.002
     mesh_smoothing: int = 1
 
+    # Surface color denoising; zero passes disables this operation.
+    color_smoothing_iterations: int = 2
+    color_smoothing_strength: float = 0.45
+    color_smoothing_sigma: float = 0.5
+
+    # Export intermediate arrays, meshes, UV data, and texture atlas.
+    save_pipeline_steps: bool = False
+
     # User transform, in degrees
     rotation_x: float = 0.0
     rotation_y: float = 0.0
