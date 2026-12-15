@@ -1,0 +1,7 @@
+{
+  "mode": "vertex",
+  "voxel_resolution": 64,
+  "texture_size": 512,
+  "smooth_sigma": 1.5,
+  "level_fraction": 0.15
+}

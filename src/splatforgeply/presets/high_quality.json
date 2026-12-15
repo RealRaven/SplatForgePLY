@@ -1,0 +1,7 @@
+{
+  "mode": "bake",
+  "voxel_resolution": 192,
+  "texture_size": 2048,
+  "smooth_sigma": 0.8,
+  "level_fraction": 0.12
+}

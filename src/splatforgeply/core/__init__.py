@@ -1,0 +1,1 @@
+"""Pipeline core: voxelization, smoothing, color transfer, orchestration."""
