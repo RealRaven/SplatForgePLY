@@ -295,7 +295,7 @@ The built-in JSON presets are stored in `src/splatforgeply/presets/`.
 |---|---:|---:|---:|---|
 | `fast` | 64 | 512px | 1.5 | Quick iterations and lower resource use |
 | `balanced` | 128 | 1024px | 1.0 | General-purpose starting point |
-| `high_quality` | 192 | 4096px | 0.8 | Higher detail and larger texture atlas |
+| `high_quality` | 192 | 2048px | 0.8 | Higher detail and larger texture atlas |
 
 Use a preset with:
 
