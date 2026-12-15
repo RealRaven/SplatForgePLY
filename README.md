@@ -103,17 +103,6 @@ sudo apt install python3-tk
 
 The GUI extra installs the Python packages used by the existing interface. It does not install a separate Tk system package.
 
-#### 📦 1. Install CuPy (Optional)
-
-```bash
-# For CUDA 13.x
-pip install cupy-cuda13x
-# For CUDA 12.x
-pip install cupy-cuda12x
-# OR for CUDA 11.x
-pip install cupy-cuda11x
-```
-
 ---
 
 ## CPU and GPU backends
@@ -191,7 +180,7 @@ Changing the selected input file clears the previous preview and disables saving
 
 ### GUI starting settings
 
-The GUI starts with baked-texture output, **Auto** device selection, a voxel resolution of 576, and a 4096px texture size. The Output, Mesh, Colors, and Transform tabs expose the available controls. These are starting values, not universal quality recommendations; increase voxel resolution or texture size only when the source model and available memory justify it.
+The GUI starts with baked-texture output, **Auto** device selection, a voxel resolution of 576, and a 4096px texture size. Its single-page control deck groups output/device, geometry, surface color, transform, and pipeline options without tabs. The texture control uses discrete power-of-two steps: **128, 256, 512, 1024, 2048, 4096, 8192, 16384, and 32768px**. Every step doubles the previous size. These are starting values, not universal quality recommendations; larger atlases can require substantially more memory.
 
 ---
 
@@ -264,7 +253,7 @@ The CLI defaults to vertex-color output unless `--bake` is supplied. Device sele
 
 Texture-size defaults currently differ between the interfaces:
 
-- The GUI slider starts at **4096px**.
+- The GUI texture control starts at **4096px** and offers power-of-two sizes from **128px to 32768px**.
 - The direct CLI and Python API default to **18432px** when no preset or explicit texture size is supplied.
 - The built-in presets specify their own texture sizes.
 
