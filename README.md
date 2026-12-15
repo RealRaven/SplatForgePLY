@@ -103,6 +103,17 @@ sudo apt install python3-tk
 
 The GUI extra installs the Python packages used by the existing interface. It does not install a separate Tk system package.
 
+#### 📦 1. Install CuPy (Optional)
+
+```bash
+# For CUDA 13.x
+pip install cupy-cuda13x
+# For CUDA 12.x
+pip install cupy-cuda12x
+# OR for CUDA 11.x
+pip install cupy-cuda11x
+```
+
 ---
 
 ## CPU and GPU backends
