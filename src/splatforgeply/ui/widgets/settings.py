@@ -318,16 +318,22 @@ class SettingsPanel(ctk.CTkFrame):
         self._on_mode_changed(self.mode_choice_var.get())
 
     def _on_mode_changed(self, value: str) -> None:
+        """Update mode state without disabling the texture finishing sliders."""
         baked = value == "BAKED TEXTURE"
         self.mode_var.set("bake" if baked else "vertex")
         state = "normal" if baked else "disabled"
-        controls = [self.tex_slider, self.tex_down_button, self.tex_up_button]
+
+        # Texture resolution controls only apply to baked-texture exports.
+        for control in (self.tex_slider, self.tex_down_button, self.tex_up_button):
+            control.configure(state=state)
+
+        # Keep blur and edge-smear sliders movable in both modes. Their settings
+        # are retained in either mode and are applied when baking a texture.
         for attribute in ("texture_blur_slider", "texture_smear_slider"):
             control = getattr(self, attribute, None)
             if control is not None:
-                controls.append(control)
-        for control in controls:
-            control.configure(state=state)
+                control.configure(state="normal")
+
         self.tex_val.configure(
             text_color=theme.TEXT_MAIN if baked else theme.TEXT_DIM
         )
@@ -397,7 +403,7 @@ class SettingsPanel(ctk.CTkFrame):
             title="Shape-preserving mesh smoothing",
             attribute="mesh_smooth_slider",
             minimum=0,
-            maximum=10,
+            maximum=100,
             steps=10,
             initial=1,
             formatter=lambda value: str(int(round(value))),
@@ -440,7 +446,9 @@ class SettingsPanel(ctk.CTkFrame):
 
     def _build_texture_section(self) -> None:
         parent = self._section(
-            "04", "TEXTURE FINISHING", "Optional blur and UV-island edge smearing"
+            "04",
+            "TEXTURE FINISHING",
+            "Adjustable in either mode; applied to baked textures only",
         )
         self._add_slider(
             parent,
@@ -454,7 +462,10 @@ class SettingsPanel(ctk.CTkFrame):
         )
         ctk.CTkLabel(
             parent,
-            text="Softens baked texture noise. Only pixels from the same UV island are blended.",
+            text=(
+                "Softens baked texture noise. Only pixels from the same UV island "
+                "are blended."
+            ),
             font=ctk.CTkFont(family=theme.FONT_FAMILY, size=9),
             text_color=theme.TEXT_MUTED,
             wraplength=340,
@@ -472,7 +483,10 @@ class SettingsPanel(ctk.CTkFrame):
         )
         ctk.CTkLabel(
             parent,
-            text="Extends each island's edge colors farther into its own UV padding to help hide seams.",
+            text=(
+                "Extends each island's edge colors farther into its own UV padding "
+                "to help hide seams."
+            ),
             font=ctk.CTkFont(family=theme.FONT_FAMILY, size=9),
             text_color=theme.TEXT_MUTED,
             wraplength=340,
