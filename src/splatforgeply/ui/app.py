@@ -29,6 +29,9 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         self.title("SplatForgePLY  |  Gaussian Splat Workshop")
         self.geometry("1440x900")
         self.minsize(1120, 720)
+        # Fill the available screen on startup while keeping the native
+        # title bar and its minimize, maximize/restore, and close buttons.
+        self.after(150, self._maximize_window)
         self.configure(fg_color=theme.BG_COLOR)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 
@@ -36,34 +39,117 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         self.glb_bytes: bytes | None = None
         self.is_busy = False
         self._status_pulse = False
+        self._action_button_redraw_after: str | None = None
 
         self.grid_columnconfigure(0, weight=1)
-        self.grid_rowconfigure(1, weight=1)
+        self.grid_rowconfigure(0, weight=0)
+        self.grid_rowconfigure(1, weight=1, minsize=0)
+        self.grid_rowconfigure(2, weight=0, minsize=104)
         self._build_header()
         self._build_workspace()
         self._build_action_bar()
+
+        # Maximizing changes the available drawable area on some Linux window
+        # managers. Redraw the two CTk buttons after that geometry settles.
+        self.bind("<Configure>", self._on_app_configure, add="+")
+        self.after(500, self._refresh_action_buttons)
+        self.after(1000, self._refresh_action_buttons)
+        self.btn_convert.bind(
+            "<Map>",
+            lambda _event: self._schedule_action_button_redraw(),
+            add="+",
+        )
+        self.btn_save.bind(
+            "<Map>",
+            lambda _event: self._schedule_action_button_redraw(),
+            add="+",
+        )
         self._animate_status_indicator()
+
+    def _maximize_window(self) -> None:
+        """Maximize the window while preserving the native title bar."""
+        if not self.winfo_exists():
+            return
+
+        # Keep the native minimize, maximize/restore, and close controls.
+        try:
+            self.state("zoomed")
+        except tk.TclError:
+            try:
+                self.attributes("-zoomed", True)
+            except tk.TclError:
+                pass
+
+        self._schedule_action_button_redraw()
+        # Some Linux window managers finish maximizing after the first idle
+        # layout pass, so redraw once more after that transition completes.
+        self.after(450, self._refresh_action_buttons)
+
+    def _on_app_configure(self, event: tk.Event) -> None:
+        """Redraw action buttons after the top-level window is resized."""
+        if event.widget is self:
+            self._schedule_action_button_redraw()
+
+    def _schedule_action_button_redraw(self) -> None:
+        """Debounce redraws while the window manager changes window geometry."""
+        if not hasattr(self, "btn_convert"):
+            return
+
+        if self._action_button_redraw_after is not None:
+            try:
+                self.after_cancel(self._action_button_redraw_after)
+            except tk.TclError:
+                pass
+
+        self._action_button_redraw_after = self.after(
+            140,
+            self._refresh_action_buttons,
+        )
+
+    def _refresh_action_buttons(self) -> None:
+        """Force both CustomTkinter action buttons to paint their idle state."""
+        self._action_button_redraw_after = None
+        if not self.winfo_exists() or not hasattr(self, "btn_convert"):
+            return
+
+        self.btn_convert.configure(
+            fg_color=theme.ACCENT_RED,
+            hover_color=theme.ACCENT_RED_HOVER,
+            border_width=1,
+            border_color=theme.ACCENT_RED,
+            text_color=theme.TEXT_INVERSE,
+            state="disabled" if self.is_busy else "normal",
+        )
+        self.btn_save.configure(
+            fg_color=theme.SURFACE_INSET,
+            hover_color=theme.SURFACE_HOVER,
+            border_width=1,
+            border_color=theme.BORDER_COLOR,
+            text_color=theme.TEXT_MAIN,
+            text_color_disabled=theme.TEXT_MUTED,
+            state="normal" if self.glb_bytes else "disabled",
+        )
+
+        # CTkButton draws its visible face on an internal canvas. Calling its
+        # draw method after the maximize/resize event avoids waiting for hover.
+        for button in (self.btn_convert, self.btn_save):
+            draw = getattr(button, "_draw", None)
+            if callable(draw):
+                try:
+                    draw()
+                except (tk.TclError, TypeError):
+                    pass
+            try:
+                button.lift()
+            except tk.TclError:
+                pass
+
+        self.update_idletasks()
 
     def _build_header(self) -> None:
         header = ctk.CTkFrame(self, fg_color="transparent")
         header.grid(row=0, column=0, padx=22, pady=(17, 8), sticky="ew")
         header.grid_columnconfigure(1, weight=1)
-
-        logo = ctk.CTkFrame(
-            header,
-            width=42,
-            height=42,
-            fg_color=theme.ACCENT_RED,
-            corner_radius=10,
-        )
-        logo.grid(row=0, column=0, rowspan=2, padx=(0, 12), sticky="w")
-        logo.grid_propagate(False)
-        ctk.CTkLabel(
-            logo,
-            text="SF",
-            font=ctk.CTkFont(family=theme.FONT_FAMILY, size=15, weight="bold"),
-            text_color=theme.TEXT_INVERSE,
-        ).place(relx=0.5, rely=0.5, anchor="center")
 
         brand_line = ctk.CTkFrame(header, fg_color="transparent")
         brand_line.grid(row=0, column=1, sticky="w")
@@ -230,6 +316,9 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
 
         actions = ctk.CTkFrame(bar, fg_color="transparent")
         actions.grid(row=0, column=1, padx=(10, 14), pady=11, sticky="e")
+
+        # Keep both actions as CustomTkinter buttons, matching the rest of the
+        # interface. Their idle colors are explicit and redrawn after maximize.
         self.btn_convert = ctk.CTkButton(
             actions,
             text="BUILD GLB",
@@ -238,11 +327,23 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
             corner_radius=9,
             fg_color=theme.ACCENT_RED,
             hover_color=theme.ACCENT_RED_HOVER,
+            border_width=1,
+            border_color=theme.ACCENT_RED,
             text_color=theme.TEXT_INVERSE,
-            font=ctk.CTkFont(family=theme.FONT_FAMILY, size=11, weight="bold"),
+            font=ctk.CTkFont(
+                family=theme.FONT_FAMILY,
+                size=11,
+                weight="bold",
+            ),
+            state="normal",
             command=self._generate,
         )
-        self.btn_convert.grid(row=0, column=0, padx=(0, 8))
+        self.btn_convert.grid(
+            row=0,
+            column=0,
+            padx=(0, 8),
+        )
+
         self.btn_save = ctk.CTkButton(
             actions,
             text="EXPORT GLB",
@@ -253,8 +354,13 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
             hover_color=theme.SURFACE_HOVER,
             border_width=1,
             border_color=theme.BORDER_COLOR,
-            text_color=theme.TEXT_MUTED,
-            font=ctk.CTkFont(family=theme.FONT_FAMILY, size=11, weight="bold"),
+            text_color=theme.TEXT_MAIN,
+            text_color_disabled=theme.TEXT_MUTED,
+            font=ctk.CTkFont(
+                family=theme.FONT_FAMILY,
+                size=11,
+                weight="bold",
+            ),
             state="disabled",
             command=self._save,
         )
@@ -266,7 +372,12 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
             return
         self.input_path = path
         self.glb_bytes = None
-        self.btn_save.configure(state="disabled")
+        self.btn_save.configure(
+            state="disabled",
+            text_color=theme.TEXT_MUTED,
+            fg_color=theme.SURFACE_INSET,
+        )
+        self._schedule_action_button_redraw()
         self.status_lbl.configure(text="SOURCE LOADED")
         self.mesh_info_label.configure(text="SOURCE READY")
         self.activity_label.configure(text="SOURCE FILE LOCKED IN")
@@ -276,17 +387,19 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
     def _set_busy(self, busy: bool) -> None:
         self.is_busy = busy
         self.btn_convert.configure(
-            state="disabled" if busy else "normal",
+            state=tk.DISABLED if busy else tk.NORMAL,
             text="BUILDING..." if busy else (
                 "REBUILD GLB" if self.glb_bytes else "BUILD GLB"
             ),
         )
         if busy:
-            self.btn_save.configure(state="disabled")
+            self.btn_save.configure(state="disabled", fg_color=theme.SURFACE_INSET)
             self.progressbar.start()
         else:
             self.progressbar.stop()
             self.progressbar.set(0)
+
+        self._schedule_action_button_redraw()
 
     def _generate(self) -> None:
         """Run conversion outside Tk's event loop."""
@@ -318,7 +431,7 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
             try:
                 result = convert(source_path, output_path=None, **options)
                 self.after(0, self._on_success, *result)
-            except Exception as exc:  # Surface pipeline errors in the GUI.
+            except Exception as exc:
                 try:
                     self.after(0, self._on_error, str(exc))
                 except tk.TclError:
@@ -330,7 +443,11 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         self._set_busy(False)
         self.glb_bytes = glb_bytes
         self.btn_convert.configure(text="REBUILD GLB")
-        self.btn_save.configure(state="normal", text_color=theme.TEXT_MAIN)
+        self.btn_save.configure(
+            state="normal",
+            text_color=theme.TEXT_MAIN,
+        )
+        self._schedule_action_button_redraw()
         self.preview.set_mesh(vertices, faces, colors)
         self.mesh_info_label.configure(text=f"{len(vertices):,} VERTS  /  {len(faces):,} FACES")
         self.status_lbl.configure(text="BUILD COMPLETE")
@@ -343,7 +460,12 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
     def _on_error(self, message: str) -> None:
         self._set_busy(False)
         self.glb_bytes = None
-        self.btn_save.configure(state="disabled")
+        self.btn_save.configure(
+            state="disabled",
+            fg_color=theme.SURFACE_INSET,
+            text_color=theme.TEXT_MUTED,
+        )
+        self._schedule_action_button_redraw()
         self.status_lbl.configure(text="BUILD FAILED")
         self.activity_label.configure(text="CONVERSION FAILED")
         self.activity_detail.configure(text="Review the error details and adjust the settings.")
@@ -382,6 +504,11 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
 
     def _on_close(self) -> None:
         """Stop scheduled UI animation and close the window cleanly."""
+        if self._action_button_redraw_after is not None:
+            try:
+                self.after_cancel(self._action_button_redraw_after)
+            except tk.TclError:
+                pass
         try:
             self.preview.close()
         except (AttributeError, tk.TclError):
