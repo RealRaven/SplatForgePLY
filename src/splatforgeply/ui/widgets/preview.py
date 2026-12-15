@@ -1,109 +1,112 @@
-"""A lightweight 3D canvas renderer with diffuse lighting."""
+"""Lightweight Tk canvas preview for generated triangle meshes."""
+
+from __future__ import annotations
 
 import math
 import tkinter as tk
+
 import numpy as np
-from splatforgeply.ui import theme
+
 
 class PreviewCanvas(tk.Canvas):
+    """A small dependency-free mesh preview, not a production renderer."""
+
     def __init__(self, master):
-        super().__init__(master, bg="#121020", highlightthickness=0)
+        super().__init__(master, bg="#121020", highlightthickness=0, borderwidth=0)
         self.bind("<Configure>", self._on_resize)
         self.mesh_data = None
         self.rot_angle = math.radians(45)
 
-    def set_mesh(self, vertices, faces, colors):
-        """Store the mesh. Decimate faces to keep Tkinter responsive."""
-        # Increased limit to 30,000 to keep the model looking solid
+    def clear(self) -> None:
+        """Clear the preview when a different source file is selected."""
+        self.mesh_data = None
+        self.delete("all")
+        self.create_text(
+            20, 20, text="Mesh preview will appear here", anchor="nw",
+            fill="#77738A", font=("TkDefaultFont", 11),
+        )
+
+    def set_mesh(self, vertices, faces, colors) -> None:
+        """Store mesh arrays and cap preview work for Tk responsiveness."""
+        vertices = np.asarray(vertices)
+        faces = np.asarray(faces)
+        if len(vertices) == 0 or len(faces) == 0:
+            self.clear()
+            return
         if len(faces) > 30000:
-            step = len(faces) // 30000
+            step = int(math.ceil(len(faces) / 30000))
             faces = faces[::step]
-            
-        if colors is not None and colors.max() <= 1.0:
-            colors = (colors * 255).astype(np.uint8)
-            
+        if colors is not None:
+            colors = np.asarray(colors, dtype=np.float32)
+            if colors.size and float(np.nanmax(colors)) <= 1.0:
+                colors = colors * 255.0
+            colors = np.clip(
+                np.nan_to_num(colors, nan=0.0, posinf=255.0, neginf=0.0),
+                0.0, 255.0,
+            )
         self.mesh_data = (vertices, faces, colors)
         self.redraw()
 
-    def _on_resize(self, event):
+    def _on_resize(self, _event) -> None:
         self.redraw()
 
-    def redraw(self):
+    def redraw(self) -> None:
         self.delete("all")
-        if not self.mesh_data:
+        if self.mesh_data is None:
+            self.create_text(
+                20, 20, text="Mesh preview will appear here", anchor="nw",
+                fill="#77738A", font=("TkDefaultFont", 11),
+            )
             return
 
-        verts, faces, colors = self.mesh_data
-        w, h = self.winfo_width(), self.winfo_height()
-        if w < 10 or h < 10: return
+        vertices, faces, colors = self.mesh_data
+        width, height = self.winfo_width(), self.winfo_height()
+        if width < 10 or height < 10:
+            return
 
-        # 1. Center and scale the mesh
-        center = (verts.min(axis=0) + verts.max(axis=0)) / 2
-        size = (verts.max(axis=0) - verts.min(axis=0)).max()
-        scale = min(w, h) / (size * 1.5)
-        
-        # 2. Vectorized Rotation and Projection
-        cos_r, sin_r = math.cos(self.rot_angle), math.sin(self.rot_angle)
-        
-        # Translate to origin
-        v = verts - center
-        x = v[:, 0] * cos_r - v[:, 1] * sin_r
-        y = v[:, 0] * sin_r + v[:, 1] * cos_r
-        z = v[:, 2]
-        
-        # Project to 2D
-        proj_x = x * scale + w/2
-        proj_y = (y * 0.5 - z) * scale + h/2
-        
-        pts_2d = np.column_stack((proj_x, proj_y))
-        z_depths = y * 0.5 - z  # Depth array for sorting
+        center = (vertices.min(axis=0) + vertices.max(axis=0)) * 0.5
+        extent = float(np.max(vertices.max(axis=0) - vertices.min(axis=0)))
+        if not math.isfinite(extent) or extent <= 1e-12:
+            return
+        scale = min(width, height) * 0.78 / extent
 
-        # 3. Calculate face normals for lighting
-        p0 = pts_2d[faces[:, 0]]
-        p1 = pts_2d[faces[:, 1]]
-        p2 = pts_2d[faces[:, 2]]
-        
-        # 2D cross product equivalent (z-component of 3D cross product)
-        normals = (p1[:, 0] - p0[:, 0]) * (p2[:, 1] - p0[:, 1]) - (p1[:, 1] - p0[:, 1]) * (p2[:, 0] - p0[:, 0])
-        
-        # Normalize normals to -1..1 range for lighting
-        normal_len = np.abs(normals) + 1e-6
-        normals = normals / normal_len
-        
-        # Simple directional light coming from top-left
-        light_intensity = np.abs(normals * -0.8 + 0.2) 
-        light_intensity = np.clip(light_intensity, 0.3, 1.0)
+        points = vertices - center
+        cosine, sine = math.cos(self.rot_angle), math.sin(self.rot_angle)
+        rotated_x = points[:, 0] * cosine - points[:, 1] * sine
+        rotated_y = points[:, 0] * sine + points[:, 1] * cosine
+        depth = rotated_y * 0.5 - points[:, 2]
+        projected = np.column_stack((
+            rotated_x * scale + width * 0.5,
+            -depth * scale + height * 0.5,
+        ))
 
-        # 4. Sort faces back-to-front
-        face_z = (z_depths[faces[:, 0]] + z_depths[faces[:, 1]] + z_depths[faces[:, 2]]) / 3
-        sort_indices = np.argsort(face_z)[::-1]  # Largest depth first
+        p0, p1, p2 = (
+            projected[faces[:, 0]],
+            projected[faces[:, 1]],
+            projected[faces[:, 2]],
+        )
+        cross = (
+            (p1[:, 0] - p0[:, 0]) * (p2[:, 1] - p0[:, 1])
+            - (p1[:, 1] - p0[:, 1]) * (p2[:, 0] - p0[:, 0])
+        )
+        facing = np.abs(cross) / np.maximum(np.abs(cross), 1e-8)
+        lighting = np.clip(np.abs(-0.8 * facing + 0.2), 0.3, 1.0)
+        face_depth = depth[faces].mean(axis=1)
 
-        # 5. Draw the triangles
-        for idx in sort_indices:
-            p0 = pts_2d[faces[idx, 0]]
-            p1 = pts_2d[faces[idx, 1]]
-            p2 = pts_2d[faces[idx, 2]]
-            
-            if colors is not None:
-                avg_c = (colors[faces[idx, 0]] + colors[faces[idx, 1]] + colors[faces[idx, 2]]) / 3.0
-                base_r, base_g, base_b = avg_c[0], avg_c[1], avg_c[2]
+        for face_index in np.argsort(face_depth)[::-1]:
+            triangle = faces[face_index]
+            if colors is not None and len(colors) > int(triangle.max()):
+                base = colors[triangle].mean(axis=0)
+                rgb = np.clip(base[:3] * lighting[face_index], 0, 255).astype(int)
             else:
-                base_r, base_g, base_b = 0, 240, 255
-                
-            # Apply diffuse lighting
-            shade = light_intensity[idx]
-            r = int(base_r * shade)
-            g = int(base_g * shade)
-            b = int(base_b * shade)
-            
-            color = f"#{r:02x}{g:02x}{b:02x}"
-            
-            # Force width=1 to close gaps between tiny triangles
+                rgb = np.array([0, 220, 240], dtype=int)
+            color = f"#{rgb[0]:02x}{rgb[1]:02x}{rgb[2]:02x}"
+            a, b, c = projected[triangle]
             self.create_polygon(
-                p0[0], p0[1], p1[0], p1[1], p2[0], p2[1],
-                outline=color, fill=color, width=1
+                a[0], a[1], b[0], b[1], c[0], c[1],
+                outline=color, fill=color, width=1,
             )
 
-    def rotate_90(self):
+    def rotate_90(self) -> None:
         self.rot_angle += math.radians(90)
         self.redraw()

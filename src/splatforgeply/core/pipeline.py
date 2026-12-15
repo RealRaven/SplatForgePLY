@@ -155,11 +155,13 @@ def convert(
             gaussians,
             resolution=options.voxel_resolution,
             support_sigma=options.support_sigma,
+            device=options.device,
         )
     else:
         density, origin, spacing = voxelize(
             gaussians.positions,
             resolution=options.voxel_resolution,
+            device=options.device,
         )
 
     if options.smooth_sigma > 0.0:
@@ -298,7 +300,11 @@ def convert(
             vertex_colors=gltf_vertex_colors,
         )
     else:
-        chart_padding = min(32, max(1, options.texture_size // 256))
+        # Reserve four texels for rasterizer edge dilation plus one texel
+        # between neighboring charts. Keep this margin capped at five pixels
+        # for larger atlases: increasing it with texture resolution wastes
+        # too much area when a mesh contains tens of thousands of small charts.
+        chart_padding = min(5, max(1, options.texture_size // 512 + 1))
         vertex_mapping, texture_faces, uvs = unwrap(
             vertices,
             faces,

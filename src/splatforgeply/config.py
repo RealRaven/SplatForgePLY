@@ -11,6 +11,7 @@ class ConversionOptions:
 
     # Output
     mode: str = "vertex"          # "vertex" or "bake"
+    device: str = "auto"          # "auto", "cpu" or "gpu"
     texture_size: int = 18432  # Only used in bake mode
 
     # Gaussian-aware reconstruction
@@ -41,4 +42,3 @@ class ConversionOptions:
     rotation_z: float = 0.0
 
     bake_lighting: bool = False
-    device: str = "auto"

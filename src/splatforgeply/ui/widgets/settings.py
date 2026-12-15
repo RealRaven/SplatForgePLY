@@ -2,6 +2,7 @@
 
 import customtkinter as ctk
 
+from splatforgeply.core.device import get_device_status
 from splatforgeply.ui import theme
 
 
@@ -74,7 +75,15 @@ class SettingsPanel(ctk.CTkFrame):
             button_color=theme.ACCENT_PINK,
             button_hover_color="#cc0066",
             text_color=theme.TEXT_MAIN,
-        ).pack(fill="x", padx=10, pady=(5, 15))
+        ).pack(fill="x", padx=10, pady=(5, 4))
+        self.device_status = ctk.CTkLabel(
+            parent,
+            text=get_device_status(),
+            text_color=theme.TEXT_MUTED,
+            wraplength=300,
+            justify="left",
+        )
+        self.device_status.pack(anchor="w", padx=10, pady=(0, 8))
 
         ctk.CTkLabel(
             parent, text="Texture Size", text_color=theme.TEXT_MUTED
@@ -82,17 +91,19 @@ class SettingsPanel(ctk.CTkFrame):
         self.tex_slider = ctk.CTkSlider(
             parent,
             from_=256,
-            to=18432,
-            number_of_steps=18,
+            to=4096,
+            number_of_steps=15,
             progress_color=theme.ACCENT_PINK,
             button_color=theme.TEXT_MAIN,
             command=lambda value: self.tex_val.configure(text=f"{int(value)}px"),
         )
-        self.tex_slider.set(18432)
+        # Dense reconstructions can produce tens of thousands of UV charts.
+        # 4096px gives the packer enough atlas area without reducing chart padding.
+        self.tex_slider.set(4096)
         self.tex_slider.pack(fill="x", padx=10, pady=(0, 5))
         self.tex_val = ctk.CTkLabel(
             parent,
-            text="18432px",
+            text="4096px",
             text_color=theme.ACCENT_CYAN,
             font=ctk.CTkFont(weight="bold"),
         )
@@ -204,13 +215,13 @@ class SettingsPanel(ctk.CTkFrame):
         self.mesh_smooth_slider = ctk.CTkSlider(
             parent,
             from_=0,
-            to=100,
-            number_of_steps=50,
+            to=10,
+            number_of_steps=10,
             progress_color=theme.ACCENT_PINK,
             button_color=theme.TEXT_MAIN,
             command=lambda value: self.mesh_smooth_val.configure(text=f"{int(value)}"),
         )
-        self.mesh_smooth_slider.set(10)
+        self.mesh_smooth_slider.set(1)
         self.mesh_smooth_slider.pack(fill="x", padx=10, pady=(0, 5))
         self.mesh_smooth_val = ctk.CTkLabel(
             parent,
@@ -323,6 +334,7 @@ class SettingsPanel(ctk.CTkFrame):
     def get_options(self) -> dict:
         return {
             "mode": self.mode_var.get(),
+            "device": self.device_var.get().strip().lower(),
             "voxel_resolution": int(self.res_slider.get()),
             "texture_size": int(self.tex_slider.get()),
             "smooth_sigma": float(self.smooth_slider.get()),

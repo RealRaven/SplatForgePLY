@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from splatforgeply.uvwrapping.naive_packer import unwrap
+from splatforgeply.uvwrapping.naive_packer import _shelf_pack, unwrap
 
 
 def test_empty_mesh():
@@ -144,3 +144,64 @@ def test_unwrap_splits_a_slowly_twisting_self_overlapping_ribbon():
     )
     atlas = rasterize(uvs, uv_faces, colors, texture_size=256, padding=2)
     assert atlas.shape == (256, 256, 4)
+
+
+def test_2048_atlas_can_pack_many_small_charts_with_rasterizer_padding():
+    """A 5px chart margin fits dense chart sets while preserving 4px dilation."""
+    extents = np.ones((13_000, 2), dtype=np.float64)
+
+    # Eight pixels per side consumes too much space for this many small charts.
+    assert _shelf_pack(extents, 0.0, texture_size=2048, padding=8) is None
+
+    # Five pixels per side reserves the rasterizer's 4px dilation plus a
+    # one-pixel isolation gap, and the same atlas can now be packed.
+    placements = _shelf_pack(
+        extents, 0.0, texture_size=2048, padding=5
+    )
+    assert placements is not None
+    assert len(placements) == len(extents)
+
+
+def test_80689_small_charts_fit_in_4096_atlas_with_five_pixel_padding():
+    """The dense-mesh chart count from the reported failure fits at 4096px."""
+    extents = np.ones((80_689, 2), dtype=np.float64)
+
+    # At 2048px, the minimum 12x12 packed tile cannot fit 80,689 charts.
+    assert _shelf_pack(extents, 0.0, texture_size=2048, padding=5) is None
+
+    # At 4096px, the same 5px margin (4px dilation + 1px gap) fits them.
+    placements = _shelf_pack(
+        extents, 0.0, texture_size=4096, padding=5
+    )
+    assert placements is not None
+    assert len(placements) == 80_689
+
+
+def test_pack_scale_handles_extremely_thin_chart_bounds():
+    """A huge area estimate must not stop the search before feasible scale."""
+    from splatforgeply.uvwrapping.naive_packer import _find_pack_scale
+
+    extents = np.tile(np.array([[1.0, 1e-12]], dtype=np.float64), (80_689, 1))
+
+    # This is the exact failure mode of the former fixed 32-step shrink loop:
+    # it starts at an enormous scale and still cannot reach a feasible value.
+    area = float(np.sum(np.maximum(extents[:, 0] * extents[:, 1], 1e-10)))
+    usable_area = float((4096 - 10) ** 2) * 0.62
+    old_scale = float(np.sqrt(usable_area / max(area, 1e-12)))
+    for _ in range(32):
+        assert _shelf_pack(extents, old_scale, 4096, 5) is None
+        old_scale *= 0.8
+
+    result = _find_pack_scale(extents, 4096, 5)
+    assert result is not None
+    scale, placements = result
+    assert scale >= 0.0
+    assert len(placements) == 80_689
+
+
+def test_pack_scale_reports_true_minimum_capacity_failure():
+    """80k minimum-size charts must not be reported as packable at 2048px."""
+    from splatforgeply.uvwrapping.naive_packer import _find_pack_scale
+
+    extents = np.ones((80_689, 2), dtype=np.float64)
+    assert _find_pack_scale(extents, 2048, 5) is None

@@ -1,475 +1,506 @@
-# 🔨 SplatForgePLY
+# SplatForgePLY
 
-**The SplatForge for PLY → GLB.**
-Turn 3D Gaussian Splatting `.ply` files into textured `.glb` meshes — locally, from scratch, on your machine.
+**Convert 3D Gaussian Splatting PLY files into GLB meshes.**
 
-[![CI](https://github.com/RealRaven/splatforgeply/actions/workflows/ci.yml/badge.svg)](https://github.com/RealRaven/splatforgeply/actions/workflows/ci.yml)
-[![PyPI](https://img.shields.io/pypi/v/splatforgeply.svg)](https://pypi.org/project/splatforgeply/)
-[![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+SplatForgePLY is a local Python application and command-line tool that reconstructs a triangle mesh from a 3D Gaussian Splatting (3DGS) PLY file and exports it as a glTF Binary (`.glb`) asset. It provides two output modes: vertex colors or a baked PNG texture.
 
-SplatForgePLY is a **fully self-contained** desktop and command-line tool that converts Gaussian Splatting `.ply` files into portable `.glb` models with either **vertex colors** or **baked textures**. Every parsing, meshing, UV-wrapping, PNG-encoding, and glTF-writing step is implemented **from scratch** — no `trimesh`, no `skimage`, no `xatlas`, no `Pillow`. The only external dependency is `numpy`.
+The reconstruction and export pipeline is implemented with Python and NumPy, including project-owned PLY parsing, Gaussian-aware voxelization, Surface Nets mesh extraction, color transfer, UV chart generation, texture rasterization, PNG encoding, and GLB writing. CUDA acceleration is available as an optional backend for voxelization through CuPy; the CPU/NumPy backend remains available independently.
 
-<p align="center">
-  <img src="docs/screenshot.png" alt="SplatForgePLY GUI" width="640">
-</p>
+SplatForgePLY runs locally. It does not require a cloud service, an AI account, or a network connection to convert a model.
+
+> **Project status:** Alpha. Results depend on source splat quality, reconstruction settings, voxel resolution, and texture-atlas capacity. The output is a reconstructed triangle mesh, not a reproduction of the original real-time Gaussian Splatting renderer.
 
 ---
 
-## ✨ Why SplatForgePLY?
+## Features
 
-- 🧠 **From-scratch algorithms** — surface nets mesher, grid-hash nearest-neighbor, barycentric rasterizer, naive UV packer, all hand-written
-- 📦 **From-scratch formats** — PLY parser, PNG encoder, glTF 2.0 binary writer, all implemented against the spec
-- 🖱️ **Two front-ends** — desktop GUI (stdlib `tkinter`) and full-featured CLI
-- 🎨 **Two export modes** — fast vertex colors or a baked PNG texture atlas
-- ⚙️ **Quality presets** — fast / balanced / high-quality tuning in one flag
-- 🔌 **Pluggable** — swap meshers, UV packers, or exporters via simple base classes
-- 🔒 **100% local** — no network calls, no telemetry, no accounts
-- 🐍 **Minimal deps** — just `numpy` (and optionally `tkinterdnd2` for native drag & drop)
+- Read ASCII, binary little-endian, and binary big-endian PLY files.
+- Decode vertex positions, RGB or DC color values, opacity, anisotropic scale, and rotation attributes used by Gaussian Splatting files.
+- Build a density volume from Gaussian attributes or from point-only PLY input.
+- Extract a triangle surface with the project's NumPy-based Surface Nets mesher.
+- Clean up small islands, outlier triangles, and degenerate faces.
+- Apply optional shape-preserving Taubin mesh smoothing.
+- Transfer source colors to the reconstructed mesh and optionally smooth vertex colors.
+- Export either vertex-colored GLB files or GLB files with a baked PNG texture.
+- Generate connected UV charts, pack them into a texture atlas, and rasterize triangle colors into the atlas.
+- Select **Auto**, **CPU**, or **GPU** for the voxelization backend.
+- Adjust reconstruction, color, texture, and transform settings in the desktop GUI or CLI.
+- Save intermediate meshes and arrays to inspect individual pipeline stages.
+- Preview the generated mesh in the desktop application before saving the GLB.
 
----
-
-## 🚀 Installation
-
-### From PyPI (once published)
-
-```bash
-pip install splatforgeply
-```
-
-### From source (development)
-
-```bash
-git clone https://github.com/RealRaven/splatforgeply.git
-cd splatforgeply
-
-python -m venv .venv             # python3 -m venv .venv  
-source .venv/bin/activate        # Windows: .venv\Scripts\activate
-
-pip install -e .                 # installs the package + CLI
-pip install -r requirements-dev.txt   # optional: test & lint tools
-```
-
-### Optional extras
-
-```bash
-pip install splatforgeply[dnd]   # native OS drag & drop in the GUI
-pip install splatforgeply[dev]   # pytest, ruff, mypy, build tools
-```
-
-### 📦 1. Install CuPy (Optional)
-
-```bash
-# For CUDA 13.x
-pip install cupy-cuda13x
-# For CUDA 12.x
-pip install cupy-cuda12x
-# OR for CUDA 11.x
-pip install cupy-cuda11x
-```
+The core numerical dependency is NumPy. The project does not require `trimesh`, `scikit-image`, `xatlas`, or `Pillow`.
 
 ---
 
-## 🖥️ Quick Start
+## Requirements
 
-### CLI
+- Python 3.10 or newer
+- NumPy 1.24 or newer
+- Tkinter for the desktop GUI (often included with Python; some Linux distributions package it separately)
+
+The following packages are optional and are already declared as project extras:
+
+| Extra | Packages | Purpose |
+|---|---|---|
+| `gui` | `customtkinter`, `tkinterdnd2` | Desktop interface and drag-and-drop input |
+| `dev` | `pytest`, `pytest-cov`, `ruff`, `mypy`, `build` | Tests, linting, type checking, and packaging |
+
+CuPy is **not** a mandatory dependency. It is only needed when using CUDA acceleration.
+
+---
+
+## Installation
+
+### 1. Get the source
 
 ```bash
-# Bake a texture atlas (default, maximum compatibility)
-splatforgeply scene.ply
-
-# Vertex-colored GLB (fastest, smallest file)
-splatforgeply scene.ply --mode vertex
-
-# Pick a quality preset
-splatforgeply scene.ply --preset high
-
-# Explicit options
-splatforgeply scene.ply -o output.glb --voxel 192 --texture 2048
+git clone https://github.com/RealRaven/SplatForgePLY.git
+cd SplatForgePLY
 ```
 
-### GUI
+### 2. Create and activate a virtual environment
+
+Linux / macOS:
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+```
+
+Windows PowerShell:
+
+```powershell
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+```
+
+### 3. Install the application
+
+For the command-line tool:
+
+```bash
+python -m pip install --upgrade pip
+python -m pip install -e .
+```
+
+For the desktop GUI:
+
+```bash
+python -m pip install -e ".[gui]"
+```
+
+For development and GUI work:
+
+```bash
+python -m pip install -e ".[gui,dev]"
+```
+
+On Debian or Ubuntu, install the system Tkinter package if Python reports that `tkinter` is missing:
+
+```bash
+sudo apt install python3-tk
+```
+
+The GUI extra installs the Python packages used by the existing interface. It does not install a separate Tk system package.
+
+---
+
+## CPU and GPU backends
+
+The application keeps both compute paths:
+
+| Setting | Behavior |
+|---|---|
+| **Auto** | Uses CUDA when CuPy can initialize and access a CUDA device; otherwise uses CPU. |
+| **CPU** | Forces the NumPy implementation. No CUDA installation is needed. |
+| **GPU** | Requires CuPy and a working CUDA environment. If CUDA is unavailable, conversion stops with an explanatory error rather than silently switching to CPU. |
+
+### What runs on the GPU?
+
+The optional CUDA backend accelerates the point/Gaussian-to-voxel accumulation stage. Gaussian input decoding and some setup calculations remain on the CPU. The resulting density volume is transferred back to NumPy for the remaining pipeline stages.
+
+The following stages currently run on the CPU using NumPy:
+
+- Density smoothing
+- Surface Nets mesh extraction
+- Mesh cleanup and Taubin smoothing
+- Color transfer and color smoothing
+- UV chart generation and atlas packing
+- Texture rasterization and PNG encoding
+- glTF/GLB assembly and writing
+
+GPU selection therefore accelerates part of conversion; it does **not** make the complete pipeline CUDA-based.
+
+### Enable CUDA
+
+Install a CuPy build that matches the CUDA runtime and NVIDIA driver available on your machine. Follow the installation instructions for your CUDA environment in the [CuPy documentation](https://docs.cupy.dev/en/stable/install.html). CuPy is intentionally not included in the mandatory dependencies, so CPU-only installations remain lightweight.
+
+After installing CuPy in the same virtual environment as SplatForgePLY, select **GPU** or **Auto** in the GUI, or pass `--device gpu` / `--device auto` to the CLI.
+
+Examples:
+
+```bash
+# Force CPU
+splatforgeply model.ply --device cpu
+
+# Use CUDA when available, otherwise CPU
+splatforgeply model.ply --device auto
+
+# Require CUDA; fail if it is unavailable
+splatforgeply model.ply --device gpu
+```
+
+---
+
+## Launch the desktop GUI
 
 ```bash
 splatforgeply-gui
 ```
 
-Then:
+Alternatively:
 
-1. Click the drop zone (or drag & drop a `.ply` if the `[dnd]` extra is installed)
-2. Choose **Vertex Colors** or **Baked Texture**
-3. Adjust **voxel resolution** and **texture size** if needed
-4. Click **Convert to GLB** — the output lands next to your input
+```bash
+python -m splatforgeply.ui.app
+```
 
-### Python API
+### Typical GUI workflow
+
+1. Start SplatForgePLY.
+2. Select a `.ply` file using the input area, or drag one file onto it.
+3. Choose **Baked Texture** or **Vertex Colors**.
+4. Select **Auto**, **CPU**, or **GPU**.
+5. Adjust the mesh, color, texture, and transform settings as needed.
+6. Select **Generate Preview** to run the conversion and display a lightweight mesh preview.
+7. Select **Save GLB** to write the generated asset.
+
+The preview is intended for a quick visual check; it is not a full 3D renderer. The application reduces the number of displayed faces for large previews to keep the interface responsive.
+
+Changing the selected input file clears the previous preview and disables saving the previous result.
+
+### GUI starting settings
+
+The GUI starts with baked-texture output, **Auto** device selection, a voxel resolution of 576, and a 4096px texture size. The Output, Mesh, Colors, and Transform tabs expose the available controls. These are starting values, not universal quality recommendations; increase voxel resolution or texture size only when the source model and available memory justify it.
+
+---
+
+## Command-line usage
+
+The installed command is `splatforgeply`.
+
+Show all options:
+
+```bash
+splatforgeply --help
+```
+
+Convert a PLY to a vertex-colored GLB:
+
+```bash
+splatforgeply model.ply
+```
+
+Choose an output filename:
+
+```bash
+splatforgeply model.ply --output model_mesh.glb
+```
+
+Bake a texture instead of exporting vertex colors:
+
+```bash
+splatforgeply model.ply --bake --texture-size 4096
+```
+
+Choose the compute backend and voxel resolution:
+
+```bash
+splatforgeply model.ply --device auto --resolution 384
+```
+
+Use a quality preset and explicitly request baked-texture output:
+
+```bash
+splatforgeply model.ply --preset high_quality --bake --device auto
+```
+
+Adjust reconstruction and mesh smoothing:
+
+```bash
+splatforgeply model.ply \
+  --resolution 384 \
+  --opacity-threshold 0.05 \
+  --support-sigma 3.0 \
+  --smooth 0.0 \
+  --mesh-smoothing 1
+```
+
+Apply rotations in degrees:
+
+```bash
+splatforgeply model.ply --rotate-x 90 --rotate-y 0 --rotate-z 180
+```
+
+Enable simple lighting during texture/color preparation:
+
+```bash
+splatforgeply model.ply --bake --lighting
+```
+
+The CLI defaults to vertex-color output unless `--bake` is supplied. Device selection defaults to `auto`.
+
+### Texture-size defaults
+
+Texture-size defaults currently differ between the interfaces:
+
+- The GUI slider starts at **4096px**.
+- The direct CLI and Python API default to **18432px** when no preset or explicit texture size is supplied.
+- The built-in presets specify their own texture sizes.
+
+For predictable memory use, pass `--texture-size` explicitly when using the CLI. A square RGBA atlas uses four times as many pixels when each dimension is doubled, so a 4096px atlas requires approximately four times the pixel storage of a 2048px atlas.
+
+---
+
+## Quality presets
+
+The built-in JSON presets are stored in `src/splatforgeply/presets/`.
+
+| Preset | Voxel resolution | Texture size | Volume smoothing | Intended use |
+|---|---:|---:|---:|---|
+| `fast` | 64 | 512px | 1.5 | Quick iterations and lower resource use |
+| `balanced` | 128 | 1024px | 1.0 | General-purpose starting point |
+| `high_quality` | 192 | 4096px | 0.8 | Higher detail and larger texture atlas |
+
+Use a preset with:
+
+```bash
+splatforgeply model.ply --preset balanced
+```
+
+Presets provide starting conversion parameters; they are not guarantees of a particular visual result. In the CLI, add `--bake` when you want a texture-baked GLB. The device can still be selected with `--device`.
+
+---
+
+## Output modes
+
+### Vertex colors
+
+Vertex-color mode stores the transferred RGB values in the GLB mesh's vertex-color attribute. It skips UV generation, atlas packing, PNG generation, and texture baking. It is often the more memory-efficient option and is useful for checking geometry and transferred colors independently of UV layout.
+
+### Baked texture
+
+Baked-texture mode creates UV charts for the reconstructed mesh, packs the charts into a square atlas, rasterizes vertex colors across the UV triangles, encodes the atlas as PNG, and embeds the PNG in the GLB.
+
+Dense meshes can generate many UV charts. The packer checks whether the minimum chart rectangles can fit before searching for a larger usable chart scale, and it reports the chart count, atlas size, and padding when the minimum layout cannot fit. A larger atlas may help, but it also increases memory use and output size. If the atlas still cannot fit, reduce voxel resolution or use vertex-color mode.
+
+---
+
+## Python API
+
+The package exposes `convert()` and `read_ply()` from `splatforgeply`.
 
 ```python
 from splatforgeply import convert
 
-convert(
-    "scene.ply",
-    "scene.glb",
+# Write a vertex-colored GLB file.
+glb_bytes, vertices, faces, colors = convert(
+    "model.ply",
+    output_path="model.glb",
+    mode="vertex",             # "vertex" or "bake"
+    device="auto",             # "auto", "cpu", or "gpu"
+    voxel_resolution=384,
+    opacity_threshold=0.05,
+    support_sigma=3.0,
+    smooth_sigma=0.0,
+    mesh_smoothing=1,
+)
+```
+
+To generate a baked-texture GLB, set `mode="bake"` and choose a `texture_size`:
+
+```python
+from splatforgeply import convert
+
+glb_bytes, vertices, faces, colors = convert(
+    "model.ply",
+    output_path="model_textured.glb",
     mode="bake",
-    voxel_resolution=128,
-    texture_size=1024,
+    device="auto",
+    voxel_resolution=384,
+    texture_size=4096,
 )
 ```
 
----
-
-## 🏗️ Architecture
-
-SplatForgePLY is a **layered pipeline**: parsing → voxelization → meshing → color transfer → UV unwrap → rasterization → packaging.
-
-```
-┌─────────────┐   ┌────────────┐   ┌──────────────┐   ┌───────────────┐
-│  Splat PLY  │──▶│  Voxelizer │──▶│  Surface     │──▶│  Color        │
-│  (.ply)     │   │  (density) │   │  Nets mesher │   │  transfer     │
-└─────────────┘   └────────────┘   └──────────────┘   └───────┬───────┘
-                                                               │
-                                          ┌────────────────────┴───────────────────┐
-                                          ▼                                        ▼
-                                   ┌───────────────┐                        ┌────────────────┐
-                                   │ Vertex Colors │                        │ Baked Texture  │
-                                   │  exporter     │                        │  (UV + raster) │
-                                   └───────┬───────┘                        └───────┬────────┘
-                                           │                                        │
-                                           └────────────────┬───────────────────────┘
-                                                            ▼
-                                              ┌─────────────────────────┐
-                                              │   glTF 2.0 binary writer │
-                                              │   (.glb)                 │
-                                              └─────────────────────────┘
-```
-
-Every stage is a standalone module with a stable interface. Full details in [`docs/architecture.md`](docs/architecture.md).
-
----
-
-## 📁 Project Structure
-
-```
-splatforgeply/
-│
-├── .github/                          GitHub Actions, issue & PR templates
-│   ├── workflows/
-│   │   ├── ci.yml                    Lint + test on push / PR
-│   │   └── release.yml               PyPI publish on tag
-│   ├── ISSUE_TEMPLATE/
-│   └── PULL_REQUEST_TEMPLATE.md
-│
-├── docs/                             Long-form documentation
-│   ├── architecture.md               Layer-by-layer design overview
-│   ├── algorithms.md                 How each algorithm works + math
-│   ├── formats.md                    PLY / PNG / glTF binary specs
-│   ├── building.md                   Building executables
-│   ├── plugins.md                    Writing custom meshers / exporters
-│   ├── screenshot.png
-│   └── assets/
-│
-├── examples/                         Runnable, self-contained scripts
-│   ├── 01_basic_conversion.py        Convert with defaults
-│   ├── 02_custom_preset.py           Define your own quality preset
-│   ├── 03_batch_convert.py           Walk a folder and convert everything
-│   └── 04_custom_mesher.py           Plug in your own mesher
-│
-├── scripts/                          Developer utilities (not shipped)
-│   ├── build_exe.py                  PyInstaller packaging
-│   ├── benchmark.py                  Time each pipeline stage
-│   └── generate_test_ply.py          Synthesize a small test splat
-│
-├── tests/                            pytest suite
-│   ├── conftest.py
-│   ├── fixtures/
-│   │   └── small_sample.ply
-│   ├── test_ply_reader.py            Round-trip + edge cases
-│   ├── test_ply_writer.py
-│   ├── test_surface_nets.py          Watertight cube, sphere isosurfaces
-│   ├── test_spatial_hash.py          Nearest neighbor correctness
-│   ├── test_naive_uv.py              UV bounds, no overlap per tri
-│   ├── test_png_writer.py            Opens with Python's zlib
-│   ├── test_glb_writer.py            Validates against glTF JSON schema
-│   ├── test_pipeline.py              End-to-end smoke test
-│   ├── test_presets.py               JSON preset loading
-│   └── test_cli.py                   argparse wiring
-│
-├── pyproject.toml                    Build metadata, deps, CLI entry points
-├── requirements.txt                  Runtime deps (just `numpy`)
-├── requirements-dev.txt              Test & lint deps
-├── Makefile                          `make test`, `make lint`, `make build`
-├── LICENSE                           MIT
-├── CHANGELOG.md
-├── CONTRIBUTING.md
-├── CODE_OF_CONDUCT.md
-├── SECURITY.md
-│
-└── src/
-    └── splatforgeply/                The package itself
-        │
-        ├── __init__.py               Public API: `convert`, `__version__`
-        ├── __main__.py               `python -m splatforgeply` entry
-        ├── version.py                Single source of truth for the version
-        ├── config.py                 Global defaults & option dataclasses
-        ├── exceptions.py             Custom exception hierarchy
-        ├── logging_setup.py          Consistent logger configuration
-        ├── cli.py                    `splatforgeply` command-line entry
-        │
-        ├── core/                     Pipeline orchestration
-        │   ├── pipeline.py           Ties every stage together
-        │   ├── voxelizer.py          Points → density volume
-        │   ├── smoother.py           Separable Gaussian blur (numpy)
-        │   ├── color_transfer.py     Mesh verts ← nearest splat color
-        │   └── jobs.py               Job objects: params, progress, cancel
-        │
-        ├── formats/                  All file I/O written from scratch
-        │   ├── ply/
-        │   │   ├── reader.py         Binary + ASCII PLY parser
-        │   │   ├── writer.py         PLY writer (for debug / round-trip)
-        │   │   ├── header.py         Header tokenizer
-        │   │   └── properties.py     Type table + SH DC → RGB
-        │   ├── gltf/
-        │   │   ├── writer.py         glTF 2.0 binary (.glb) serializer
-        │   │   ├── accessors.py      Accessor construction helpers
-        │   │   ├── buffer_views.py   BufferView layout & padding
-        │   │   └── materials.py      PBRMaterial + texture refs
-        │   └── png/
-        │       ├── encoder.py        RGBA → PNG bytes (zlib, stdlib)
-        │       └── chunks.py         IHDR / IDAT / IEND chunk builder
-        │
-        ├── meshing/                  Surface extraction
-        │   ├── base.py               Mesher abstract base class
-        │   ├── surface_nets.py       Naive surface nets implementation
-        │   └── mesh_utils.py         Winding, dedup, bounding helpers
-        │
-        ├── uvwrapping/               UV unwrap + texture baking
-        │   ├── base.py               UVPacker abstract base class
-        │   ├── naive_packer.py       Per-triangle square-atlas packer
-        │   └── rasterizer.py         Barycentric color rasterizer
-        │
-        ├── spatial/                  Nearest-neighbor acceleration
-        │   ├── hash_grid.py          Uniform grid hash
-        │   └── kdtree.py             Optional KD-tree (fallback for sparse)
-        │
-        ├── ui/                       Desktop GUI (stdlib tkinter)
-        │   ├── app.py                Main window & event loop
-        │   ├── theme.py              Colors, fonts, constants
-        │   ├── widgets/
-        │   │   ├── drop_zone.py      Click-to-browse drop area
-        │   │   ├── option_slider.py  Labeled slider widget
-        │   │   └── status_bar.py     Progress + message line
-        │   └── dialogs/
-        │       └── about.py          About / version info dialog
-        │
-        └── presets/                  JSON quality presets
-            ├── loader.py             Load + validate preset files
-            ├── fast.json             Low voxel, small texture
-            ├── balanced.json         Default settings
-            └── high_quality.json     High voxel, large texture
-```
-
----
-
-## 🧩 Modules at a Glance
-
-| Module | Responsibility | Key files |
-|---|---|---|
-| `formats/ply` | Parse/write PLY — binary & ASCII, RGB & SH-DC colors | `reader.py`, `properties.py` |
-| `formats/png` | Encode RGBA to PNG using only `zlib` | `encoder.py`, `chunks.py` |
-| `formats/gltf` | Serialize a mesh + texture to glTF 2.0 binary | `writer.py` |
-| `core` | Orchestrate the pipeline; progress + cancellation | `pipeline.py`, `jobs.py` |
-| `meshing` | Extract an isosurface from a density volume | `surface_nets.py` |
-| `uvwrapping` | Unwrap a mesh into UVs; rasterize colors into an atlas | `naive_packer.py`, `rasterizer.py` |
-| `spatial` | Fast nearest-neighbor queries | `hash_grid.py` |
-| `ui` | Desktop GUI, widgets, dialogs | `app.py`, `widgets/` |
-| `presets` | Ship-tuned quality presets | `*.json` |
-
-Full design rationale in [`docs/architecture.md`](docs/architecture.md).
-
----
-
-## ⚙️ Presets
-
-Presets are JSON files under `src/splatforgeply/presets/`. Use one with `--preset`:
-
-```bash
-splatforgeply scene.ply --preset high
-```
-
-| Preset | Voxel res | Texture size | Best for |
-|---|---|---|---|
-| `fast` | 96 | 512 | Rapid previews, web viewers |
-| `balanced` | 128 | 1024 | General use (default) |
-| `high_quality` | 192 | 2048 | Final assets for DCC tools |
-
-Add your own by dropping a `.json` file in the presets folder or by passing `--preset-file mypreset.json`.
-
----
-
-## 🧪 Python API
+When `output_path=None`, `convert()` returns the GLB bytes and mesh arrays without writing a file:
 
 ```python
-from splatforgeply import convert, ConversionJob
-
-# Simple call
-convert("scene.ply", "scene.glb", mode="bake")
-
-# Full options
-job = ConversionJob(
-    input_path="scene.ply",
-    output_path="scene.glb",
-    mode="bake",              # "vertex" | "bake"
+glb_bytes, vertices, faces, colors = convert(
+    "model.ply",
+    output_path=None,
     voxel_resolution=128,
-    texture_size=1024,
-    smooth_sigma=1.0,
-    preset=None,              # if set, overrides the three above
 )
-job.run()
-print(f"Done: {job.result_path}")
 ```
 
-Lower-level access if you want to drive the pipeline yourself:
+The returned tuple contains:
 
-```python
-from splatforgeply.formats.ply import read_ply
-from splatforgeply.core.voxelizer import voxelize
-from splatforgeply.meshing.surface_nets import surface_nets
+1. `glb_bytes` – the generated GLB file as `bytes`.
+2. `vertices` – reconstructed mesh vertex positions.
+3. `faces` – triangle indices.
+4. `colors` – transferred vertex colors.
 
-positions, colors = read_ply("scene.ply")
-density, origin, spacing = voxelize(positions, resolution=128)
-verts, faces = surface_nets(density, level=density.max() * 0.15,
-                            spacing=spacing, origin=origin)
+The `read_ply()` convenience function returns positions and colors. The internal `read_gaussians()` function exposes the decoded Gaussian attributes used by the reconstruction pipeline.
+
+---
+
+## Debugging and intermediate files
+
+Enable **Save intermediate pipeline steps** in the GUI, or pass `save_pipeline_steps=True` to `convert()`.
+
+The application creates a sibling directory named `<input_name>_steps` next to the source PLY. Depending on the input type and selected output mode, it can contain:
+
+| File | Contents |
+|---|---|
+| `01_gaussian_input.npz` | Decoded Gaussian positions and colors |
+| `02_density_field.npz` | Voxel density field, origin, and spacing |
+| `03_surface_raw.ply` | Raw Surface Nets mesh |
+| `04_mesh_cleaned.ply` | Mesh after cleanup |
+| `05_mesh_smoothed.ply` | Mesh after optional smoothing |
+| `06_colors_transferred_raw.ply` | Transferred colors before color smoothing (Gaussian PLY path) |
+| `07_vertex_colors_final.ply` / `.npz` | Final vertex colors and normals |
+| `08_uv_unwrapped_mesh.ply` / `08_uv_data.npz` | UV-split mesh and atlas coordinates (bake mode) |
+| `09_texture_atlas.png` / `.npz` | Baked texture (bake mode) |
+| `10_final_output.glb` | Final generated GLB |
+
+Debug output can be large, especially at high voxel resolutions or texture sizes. Disable it when it is no longer needed.
+
+---
+
+## Pipeline overview
+
+```text
+Input PLY
+   |
+   v
+Parse vertex and Gaussian attributes
+   |
+   v
+Build density volume (NumPy CPU or optional CuPy CUDA)
+   |
+   v
+Optional density smoothing (NumPy)
+   |
+   v
+Surface Nets mesh extraction
+   |
+   v
+Mesh cleanup and optional Taubin smoothing
+   |
+   v
+Transfer source colors and optional color smoothing
+   |
+   +-------------------------------+
+   |                               |
+   v                               v
+Vertex-color GLB              UV chart generation
+                                   |
+                                   v
+                              Atlas packing
+                                   |
+                                   v
+                         Barycentric texture rasterization
+                                   |
+                                   v
+                               PNG encoding
+   |                               |
+   +---------------+---------------+
+                   |
+                   v
+             glTF / GLB writer
+                   |
+                   v
+              Output model.glb
 ```
 
 ---
 
-## 🛠️ Development
+## Project structure
 
-```bash
-# Install editable + dev tools
-pip install -e .
-pip install -r requirements-dev.txt
-
-# Run tests
-make test          # or: pytest -q
-
-# Lint & format
-make lint          # ruff + mypy
-
-# Build a wheel
-make build         # outputs to dist/
-
-# Package a standalone executable
-python scripts/build_exe.py
+```text
+SplatForgePLY/
+├── src/splatforgeply/
+│   ├── cli.py                 # Command-line interface
+│   ├── config.py              # Conversion options and defaults
+│   ├── core/
+│   │   ├── color_transfer.py  # Transfer and smooth surface colors
+│   │   ├── device.py          # Auto / CPU / optional CUDA selection
+│   │   ├── pipeline.py        # End-to-end conversion
+│   │   ├── smoother.py        # Density-volume smoothing
+│   │   ├── transform.py       # Gaussian validation and transforms
+│   │   └── voxelizer.py       # Point and Gaussian voxelization
+│   ├── formats/
+│   │   ├── gltf/              # glTF and GLB writer
+│   │   ├── ply/               # PLY reader, properties, and writer
+│   │   └── png/               # PNG encoder and chunks
+│   ├── meshing/               # Surface Nets and mesh utilities
+│   ├── presets/               # JSON quality presets
+│   ├── spatial/               # NumPy spatial hash grid
+│   ├── ui/                    # Desktop application and widgets
+│   └── uvwrapping/            # UV chart generation, packer, rasterizer
+├── tests/                     # Automated tests
+├── pyproject.toml             # Package metadata and optional extras
+├── requirements.txt
+└── README.md
 ```
 
-Full instructions in [`docs/building.md`](docs/building.md).
+---
 
-### Testing
+## Development
 
-The suite includes unit tests for every format writer, algorithm, and CLI path, plus an **end-to-end smoke test** that runs the full pipeline on a synthetic PLY and validates the resulting GLB against the glTF 2.0 JSON schema.
+Install the development tools (and GUI dependencies if you are working on the desktop application):
+
+```bash
+python -m pip install -e ".[gui,dev]"
+```
+
+Run the test suite:
 
 ```bash
 pytest -q
-pytest tests/test_glb_writer.py -v
 ```
 
----
-
-## 🔌 Extending
-
-Every algorithm is defined by an abstract base class. To swap the mesher, UV packer, or exporter:
-
-1. Subclass the base class in `meshing/base.py`, `uvwrapping/base.py`, or write a new `formats/*/writer.py`
-2. Register it in `core/pipeline.py` (or pass it as an argument)
-3. Add tests for the new implementation
-
-See [`docs/plugins.md`](docs/plugins.md) and [`examples/04_custom_mesher.py`](examples/04_custom_mesher.py).
-
----
-
-## 🧰 Dependencies
-
-| Package | Purpose | Required? |
-|---|---|---|
-| `numpy` | Numeric arrays throughout | **Yes** — the only mandatory dep |
-| `tkinterdnd2` | Native OS drag & drop in the GUI | Optional (`[dnd]` extra) |
-| `pytest`, `ruff`, `mypy` | Testing & quality tools | Optional (`[dev]` extra) |
-
-Everything else — `tkinter`, `zlib`, `struct`, `json`, `argparse` — is in the Python standard library.
-
----
-
-## 📊 Export Modes
-
-| | **Vertex Colors** | **Baked Texture** |
-|---|---|---|
-| **File size** | 🟢 Small | 🟡 Larger (PNG atlas embedded) |
-| **Compatibility** | 🟢 Modern viewers | 🟢 Universal — Blender, Unity, Unreal, any glTF tool |
-| **Speed** | 🟢 Fast | 🟡 Slower (UV + rasterization) |
-| **Visual quality** | 🟡 Interpolated per-vertex | 🟢 Full texture resolution |
-| **Best for** | Web previews, quick assets | Final deliverables, game engines |
-
----
-
-## ⚠️ Known Limitations
-
-- **Surface nets output is slightly blockier than marching cubes** — visually indistinguishable on organic splat scenes, but sharp architectural edges will show minor aliasing at low voxel resolution.
-- **Naive UV packing wastes ~50% of the atlas.** A denser packer is on the roadmap.
-- **CPU only.** No GPU acceleration yet.
-- **No PBR material authoring** — baked output uses a base-color texture with default metallic/roughness.
-- **Very large splats (>5M gaussians)** may be slow at high voxel resolutions — use `--preset fast` or reduce `--voxel`.
-
----
-
-## 🗺️ Roadmap
-
-- [ ] Denser UV atlas packer (rectangular bin packing)
-- [ ] Mesh decimation (quadric error metrics)
-- [ ] Normal maps baked from splat orientation
-- [ ] Batch / folder mode in the GUI
-- [ ] GPU acceleration via `cupy` (optional extra)
-- [ ] Plugin discovery via entry points
-- [ ] Standalone `.exe` / `.app` release artifacts
-- [ ] Web demo (WASM build of the pipeline)
-
----
-
-## 🤝 Contributing
-
-Contributions are very welcome! Please read [`CONTRIBUTING.md`](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md) first.
+Run Ruff:
 
 ```bash
-# Typical flow
-git checkout -b feature/atlas-packer
-# ...write code + tests...
-pytest -q && ruff check . && mypy src/
-git commit -m "feat: add rectangular atlas packer"
-git push origin feature/atlas-packer
-# open a PR
+ruff check .
 ```
 
----
+Build a wheel:
 
-## 📜 License
+```bash
+python -m build
+```
 
-**MIT License** — see [`LICENSE`](LICENSE). Free for personal and commercial use.
-
----
-
-## 🙏 Standing on Shoulders
-
-SplatForgePLY deliberately reimplements common algorithms and formats rather than depending on existing libraries. That said, the designs are informed by decades of open research and tools worth crediting:
-
-- **Surface nets** — Mikola Lysenko and the voxel-meshing community
-- **glTF 2.0** — Khronos Group
-- **PNG** — W3C / IETF RFC 2083
-- **PLY format** — Greg Turk & the original Stanford scanner docs
-- **3DGS** — Kerbl et al., *3D Gaussian Splatting for Real-Time Radiance Field Rendering* (SIGGRAPH 2023)
-
-Their work made this project possible. The implementation here is ours.
+The project uses pytest for automated tests and Ruff for lint checks. Keep the NumPy CPU path working when changing device-specific code; GPU support is optional and must not become a requirement for CPU-only installations.
 
 ---
 
-<p align="center">
-  <i>Made with ❤️ for the Gaussian Splatting community.</i>
-</p>
+## Known limitations
+
+- **Partial GPU acceleration:** CUDA is currently used for voxelization only. Mesh extraction, mesh processing, color transfer, UV generation, rasterization, PNG encoding, and GLB writing remain CPU/NumPy operations.
+- **Voxel resolution and memory:** the density volume is cubic. Increasing resolution increases memory and processing cost rapidly; use the lowest resolution that preserves the geometry you need.
+- **Surface detail:** Surface Nets reconstructs a voxel-derived surface. Small steps can remain on curved or thin features, particularly at lower voxel resolutions.
+- **UV atlas capacity:** some meshes produce more charts or larger chart rectangles than an atlas can hold. Increase texture size when memory allows, reduce voxel resolution, or select vertex-color output if baking cannot fit.
+- **Texture memory:** an RGBA atlas grows with the square of its side length. Higher texture sizes increase peak memory, GLB size, and texture-processing time.
+- **Color fidelity:** transferred colors are based on the attributes decoded from the PLY. The output is not a full view-dependent 3DGS renderer and does not reproduce every effect of the original splat viewer.
+- **Preview renderer:** the GUI preview is a lightweight canvas-based mesh preview intended for quick inspection, not a replacement for Blender or a dedicated 3D viewer.
+
+---
+
+## License
+
+SplatForgePLY is released under the MIT License. See [LICENSE](LICENSE) for the license text.
+
+## Links
+
+- [Source repository](https://github.com/RealRaven/SplatForgePLY)
+- [Issue tracker](https://github.com/RealRaven/SplatForgePLY/issues)

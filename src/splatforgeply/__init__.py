@@ -1,8 +1,7 @@
-"""SplatForgePLY — from-scratch PLY → GLB converter for Gaussian Splatting.
+"""SplatForgePLY: from-scratch PLY to GLB conversion for Gaussian Splatting.
 
-This package reimplements every parsing, meshing, UV-wrapping, PNG-encoding,
-and glTF-writing step from scratch. The only external runtime dependency is
-``numpy``.
+The conversion pipeline is implemented with NumPy and Python's standard
+library. No separate version module is required.
 """
 
 from splatforgeply.config import ConversionOptions
@@ -16,7 +15,8 @@ from splatforgeply.exceptions import (
     SplatForgeError,
 )
 from splatforgeply.formats.ply import read_ply
-from splatforgeply.version import __version__
+
+__version__ = "0.1.0"
 
 __all__ = [
     "__version__",

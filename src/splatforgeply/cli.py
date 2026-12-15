@@ -54,6 +54,12 @@ def main() -> None:
         help="Use a quality preset (overrides other conversion settings)",
     )
     parser.add_argument(
+        "--device",
+        choices=["auto", "cpu", "gpu"],
+        default="auto",
+        help="Compute backend for volume voxelization (GPU requires optional CuPy/CUDA)",
+    )
+    parser.add_argument(
         "--bake",
         action="store_true",
         help="Bake appearance into a texture instead of exporting vertex colors",
@@ -132,6 +138,7 @@ def main() -> None:
         # remain controlled by the corresponding CLI options.
         options.update({
             "mode": "bake" if args.bake else "vertex",
+            "device": args.device,
             "rotation_x": args.rotate_x,
             "rotation_y": args.rotate_y,
             "rotation_z": args.rotate_z,
@@ -141,6 +148,7 @@ def main() -> None:
     else:
         options = {
             "mode": "bake" if args.bake else "vertex",
+            "device": args.device,
             "voxel_resolution": args.resolution,
             "texture_size": args.texture_size,
             "smooth_sigma": args.smooth,
@@ -159,6 +167,7 @@ def main() -> None:
 
     print(f"Converting {in_path.name} -> {out_path.name}")
     print(f"  Mode:          {options['mode']}")
+    print(f"  Device:        {options.get('device', args.device)}")
     print(f"  Resolution:    {options.get('voxel_resolution', 'preset')}")
     if options["mode"] == "bake":
         print(f"  Texture:       {options.get('texture_size', 'preset')}px")

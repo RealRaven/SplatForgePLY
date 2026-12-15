@@ -314,6 +314,93 @@ def _shelf_pack(
     return [item for item in placements if item is not None]
 
 
+def _find_pack_scale(
+    extents: np.ndarray,
+    texture_size: int,
+    padding: int,
+    iterations: int = 32,
+) -> tuple[float, list[tuple[int, int, int, int, bool]]] | None:
+    """Find the largest usable chart scale without false packing failures.
+
+    A previous search only reduced its estimated scale by 20 percent for a
+    fixed number of attempts. Very thin or tiny chart bounds can make the area
+    estimate enormous, so that search could stop before reaching a scale that
+    fits even though the minimum-size charts fit easily.
+
+    This routine first verifies the guaranteed minimum interior size (2x2px),
+    then brackets a feasible scale and binary-searches that bracket. The upper
+    bound ensures no individual chart can exceed the atlas dimensions.
+    """
+    if len(extents) == 0:
+        return 0.0, []
+
+    # Establish feasibility before trying to optimize texture usage. A scale
+    # of zero still gives each chart the packer's minimum 2x2px interior.
+    best_placements = _shelf_pack(
+        extents, 0.0, texture_size, padding
+    )
+    if best_placements is None:
+        return None
+
+    largest_extent = float(np.max(extents))
+    if not np.isfinite(largest_extent) or largest_extent <= 0.0:
+        largest_extent = 1e-8
+    maximum_scale = (texture_size - 2 * padding) / largest_extent
+    if not np.isfinite(maximum_scale) or maximum_scale <= 0.0:
+        return 0.0, best_placements
+
+    total_area = float(
+        np.sum(np.maximum(extents[:, 0] * extents[:, 1], 1e-10))
+    )
+    usable_area = float((texture_size - 2 * padding) ** 2) * 0.62
+    estimated_scale = float(
+        np.sqrt(usable_area / max(total_area, 1e-12))
+    )
+    high = min(max(estimated_scale, 0.0), maximum_scale)
+
+    low = 0.0
+    upper = high
+    candidate = _shelf_pack(extents, high, texture_size, padding)
+    if candidate is not None:
+        low = high
+        best_placements = candidate
+
+        # The area estimate is intentionally conservative, but test a little
+        # higher so the final atlas does not lose resolution unnecessarily.
+        upper = min(maximum_scale, max(high * 1.5, high + 1e-12))
+        while upper > low:
+            candidate = _shelf_pack(
+                extents, upper, texture_size, padding
+            )
+            if candidate is None:
+                break
+            low = upper
+            best_placements = candidate
+            if low >= maximum_scale:
+                return low, best_placements
+            upper = min(maximum_scale, upper * 1.5)
+    # If the initial estimate failed, low remains the already-verified zero
+    # scale and upper is the failed estimate. Otherwise it is the first failed
+    # expansion. In both cases, the bracket contains a feasible lower bound.
+    if upper <= low:
+        return low, best_placements
+
+    for _ in range(max(1, int(iterations))):
+        middle = low + (upper - low) * 0.5
+        if middle <= low or middle >= upper:
+            break
+        candidate = _shelf_pack(
+            extents, middle, texture_size, padding
+        )
+        if candidate is None:
+            upper = middle
+        else:
+            low = middle
+            best_placements = candidate
+
+    return low, best_placements
+
+
 def unwrap(
     vertices: np.ndarray,
     faces: np.ndarray,
@@ -393,35 +480,26 @@ def unwrap(
     for chart_id, data in enumerate(chart_data):
         extents[chart_id] = data[3]
 
-    # Find the largest uniform scale that fits all chart rectangles.
-    # Start from a conservative area estimate, then refine with binary search.
-    total_area = float(np.sum(np.maximum(extents[:, 0] * extents[:, 1], 1e-10)))
-    usable_area = float((texture_size - 2 * padding) ** 2) * 0.62
-    high = float(np.sqrt(usable_area / max(total_area, 1e-12)))
-    low = 0.0
-    best_placements = _shelf_pack(extents, high, texture_size, padding)
-    if best_placements is None:
-        for _ in range(32):
-            high *= 0.8
-            best_placements = _shelf_pack(extents, high, texture_size, padding)
-            if best_placements is not None:
-                break
-    if best_placements is None:
+    # Find the largest uniform scale that fits. The search first verifies the
+    # minimum 2x2px chart size, so extreme aspect ratios can never cause a
+    # false "could not pack" error just because an area-based estimate was far
+    # above the feasible scale.
+    pack_result = _find_pack_scale(
+        extents, texture_size, padding
+    )
+    if pack_result is None:
+        minimum_tile = 2 + 2 * padding
+        grid_capacity = (texture_size // minimum_tile) ** 2
         raise RuntimeError(
-            "Could not pack UV charts into the requested texture size; "
-            "increase texture_size or reduce chart padding"
+            f"Could not pack {len(charts):,} UV charts into a "
+            f"{texture_size}x{texture_size} texture with {padding}px chart padding, "
+            "even at the minimum 2x2px chart interior. "
+            f"Each chart needs at least {minimum_tile}x{minimum_tile}px; "
+            f"a regular grid would hold about {grid_capacity:,} charts. "
+            "Select a larger texture size (4096px recommended), lower Voxel "
+            "Resolution, or use Vertex Colors."
         )
-
-    low = high
-    upper = high * 1.5
-    for _ in range(18):
-        candidate = (low + upper) * 0.5
-        candidate_placements = _shelf_pack(extents, candidate, texture_size, padding)
-        if candidate_placements is None:
-            upper = candidate
-        else:
-            low = candidate
-            best_placements = candidate_placements
+    low, best_placements = pack_result
 
     vertex_mapping: list[int] = []
     uv_list: list[tuple[float, float]] = []

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "splatforgeply"
-dynamic = ["version"]
+version = "0.1.0"
 description = "From-scratch PLY → GLB converter for 3D Gaussian Splatting"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -28,7 +28,7 @@ classifiers = [
 dependencies = ["numpy>=1.24"]
 
 [project.optional-dependencies]
-dnd = ["tkinterdnd2>=0.3"]
+gui = ["customtkinter>=5.2.0", "tkinterdnd2>=0.3.0"]
 dev = [
     "pytest>=7.4",
     "pytest-cov>=4.1",
@@ -42,12 +42,10 @@ splatforgeply = "splatforgeply.cli:main"
 splatforgeply-gui = "splatforgeply.ui.app:main"
 
 [project.urls]
-Homepage = "https://github.com/<your-username>/splatforgeply"
-Source = "https://github.com/<your-username>/splatforgeply"
-Issues = "https://github.com/<your-username>/splatforgeply/issues"
+Homepage = "https://github.com/RealRaven/SplatForgePLY"
+Source = "https://github.com/RealRaven/SplatForgePLY"
+Issues = "https://github.com/RealRaven/SplatForgePLY/issues"
 
-[tool.setuptools.dynamic]
-version = { attr = "splatforgeply.version.__version__" }
 
 [tool.setuptools.packages.find]
 where = ["src"]
