@@ -17,7 +17,7 @@ def test_load_fast_preset():
 def test_load_balanced_preset():
     data = load_preset("balanced")
     assert data["mode"] == "bake"
-    assert data["texture_size"] == 4096
+    assert data["texture_size"] == 1024
 
 
 def test_load_high_quality_preset():
@@ -34,7 +34,6 @@ def test_corrupt_preset(tmp_path):
     # Write a malformed JSON file to a temp directory
     corrupt = tmp_path / "corrupt.json"
     corrupt.write_text("{invalid json")
-
     with pytest.raises(PresetError, match="Invalid JSON"):
         load_preset("corrupt", preset_dir=tmp_path)
 

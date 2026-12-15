@@ -16,15 +16,18 @@ def test_texture_sizes_double_at_every_step():
     assert TEXTURE_SIZES == (
         128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768
     )
-    assert all(right == left * 2 for left, right in zip(TEXTURE_SIZES, TEXTURE_SIZES[1:]))
+    assert all(
+        right == left * 2
+        for left, right in zip(TEXTURE_SIZES, TEXTURE_SIZES[1:])
+    )
 
 
-@pytest.mark.parametrize("level, expected", enumerate(TEXTURE_SIZES))
+@pytest.mark.parametrize("level, expected", list(enumerate(TEXTURE_SIZES)))
 def test_texture_size_from_level(level: int, expected: int):
     assert texture_size_from_level(level) == expected
 
 
-@pytest.mark.parametrize("size, expected", enumerate(TEXTURE_SIZES))
+@pytest.mark.parametrize("size, expected", list(enumerate(TEXTURE_SIZES)))
 def test_texture_level_round_trip(size: int, expected: int):
     assert texture_level_from_size(expected) == size
 
