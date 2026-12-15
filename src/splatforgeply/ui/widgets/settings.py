@@ -64,6 +64,7 @@ class SettingsPanel(ctk.CTkFrame):
         self._build_output_section()
         self._build_geometry_section()
         self._build_color_section()
+        self._build_texture_section()
         self._build_transform_section()
         self._build_extra_section()
 
@@ -320,7 +321,12 @@ class SettingsPanel(ctk.CTkFrame):
         baked = value == "BAKED TEXTURE"
         self.mode_var.set("bake" if baked else "vertex")
         state = "normal" if baked else "disabled"
-        for control in (self.tex_slider, self.tex_down_button, self.tex_up_button):
+        controls = [self.tex_slider, self.tex_down_button, self.tex_up_button]
+        for attribute in ("texture_blur_slider", "texture_smear_slider"):
+            control = getattr(self, attribute, None)
+            if control is not None:
+                controls.append(control)
+        for control in controls:
             control.configure(state=state)
         self.tex_val.configure(
             text_color=theme.TEXT_MAIN if baked else theme.TEXT_DIM
@@ -432,9 +438,50 @@ class SettingsPanel(ctk.CTkFrame):
             formatter=lambda value: f"{value:.2f}",
         )
 
+    def _build_texture_section(self) -> None:
+        parent = self._section(
+            "04", "TEXTURE FINISHING", "Optional blur and UV-island edge smearing"
+        )
+        self._add_slider(
+            parent,
+            title="Texture blur passes",
+            attribute="texture_blur_slider",
+            minimum=0,
+            maximum=5,
+            steps=5,
+            initial=0,
+            formatter=lambda value: str(int(round(value))),
+        )
+        ctk.CTkLabel(
+            parent,
+            text="Softens baked texture noise. Only pixels from the same UV island are blended.",
+            font=ctk.CTkFont(family=theme.FONT_FAMILY, size=9),
+            text_color=theme.TEXT_MUTED,
+            wraplength=340,
+            justify="left",
+        ).pack(anchor="w", pady=(2, 5))
+        self._add_slider(
+            parent,
+            title="Extra edge-smear padding",
+            attribute="texture_smear_slider",
+            minimum=0,
+            maximum=8,
+            steps=8,
+            initial=0,
+            formatter=lambda value: f"{int(round(value))} px",
+        )
+        ctk.CTkLabel(
+            parent,
+            text="Extends each island's edge colors farther into its own UV padding to help hide seams.",
+            font=ctk.CTkFont(family=theme.FONT_FAMILY, size=9),
+            text_color=theme.TEXT_MUTED,
+            wraplength=340,
+            justify="left",
+        ).pack(anchor="w", pady=(2, 0))
+
     def _build_transform_section(self) -> None:
         parent = self._section(
-            "04", "TRANSFORM", "Adjust model orientation before reconstruction"
+            "05", "TRANSFORM", "Adjust model orientation before reconstruction"
         )
         self.rot_sliders: dict[str, ctk.CTkSlider] = {}
         for axis in ("X", "Y", "Z"):
@@ -478,7 +525,7 @@ class SettingsPanel(ctk.CTkFrame):
 
     def _build_extra_section(self) -> None:
         parent = self._section(
-            "05", "PIPELINE OPTIONS", "Optional diagnostics and export shading"
+            "06", "PIPELINE OPTIONS", "Optional diagnostics and export shading"
         )
         self.lighting_var = ctk.BooleanVar(value=False)
         ctk.CTkCheckBox(
@@ -519,6 +566,8 @@ class SettingsPanel(ctk.CTkFrame):
             "device": self.device_var.get().strip().lower(),
             "voxel_resolution": int(round(self.res_slider.get())),
             "texture_size": texture_size_from_level(self.tex_slider.get()),
+            "texture_blur_iterations": int(round(self.texture_blur_slider.get())),
+            "texture_smear_padding": int(round(self.texture_smear_slider.get())),
             "smooth_sigma": float(self.smooth_slider.get()),
             "opacity_threshold": float(self.level_slider.get()),
             "support_sigma": 3.0,

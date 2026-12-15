@@ -81,7 +81,9 @@ def test_bake_mode_produces_textured_glb(tmp_path, dense_cube_cloud):
         str(ply), str(glb),
         mode="bake",
         voxel_resolution=16,
-        texture_size=256,
+        texture_size=512,
+        texture_blur_iterations=1,
+        texture_smear_padding=1,
     )
 
     assert isinstance(glb_bytes, bytes)

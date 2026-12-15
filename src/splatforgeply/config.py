@@ -13,6 +13,8 @@ class ConversionOptions:
     mode: str = "vertex"          # "vertex" or "bake"
     device: str = "auto"          # "auto", "cpu" or "gpu"
     texture_size: int = 18432  # Only used in bake mode
+    texture_blur_iterations: int = 0  # Chart-aware texture blur; zero disables it
+    texture_smear_padding: int = 0  # Extra UV edge-color padding in pixels
 
     # Gaussian-aware reconstruction
     voxel_resolution: int = 576

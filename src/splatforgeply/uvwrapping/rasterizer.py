@@ -6,6 +6,8 @@ from collections import defaultdict
 
 import numpy as np
 
+from splatforgeply.uvwrapping.texture_filters import blur_texture_charts
+
 
 def _face_chart_labels(faces: np.ndarray) -> np.ndarray:
     """Return connected-component IDs for edge-connected UV faces."""
@@ -172,6 +174,7 @@ def rasterize(
     colors: np.ndarray,
     texture_size: int,
     padding: int = 4,
+    blur_iterations: int = 0,
 ) -> np.ndarray:
     """Bake per-vertex colors into a UV atlas using barycentric interpolation."""
     uvs = np.asarray(uvs, dtype=np.float32)
@@ -182,6 +185,8 @@ def rasterize(
         raise ValueError("texture_size must be positive")
     if padding < 0:
         raise ValueError("padding cannot be negative")
+    if blur_iterations < 0:
+        raise ValueError("blur_iterations cannot be negative")
     if uvs.ndim != 2 or uvs.shape[1] != 2:
         raise ValueError("uvs must have shape (N, 2)")
     if faces.ndim != 2 or faces.shape[1] != 3:
@@ -280,9 +285,10 @@ def rasterize(
 
     owner[covered] = face_chart[owner[covered]]
 
-    return _dilate_chart_edges(
+    atlas = _dilate_chart_edges(
         atlas,
         covered,
         owner,
         padding=padding,
     )
+    return blur_texture_charts(atlas, owner, iterations=blur_iterations)

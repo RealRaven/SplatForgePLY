@@ -180,7 +180,7 @@ Changing the selected input file clears the previous preview and disables saving
 
 ### GUI starting settings
 
-The GUI starts with baked-texture output, **Auto** device selection, a voxel resolution of 576, and a 4096px texture size. Its single-page control deck groups output/device, geometry, surface color, transform, and pipeline options without tabs. The texture control uses discrete power-of-two steps: **128, 256, 512, 1024, 2048, 4096, 8192, 16384, and 32768px**. Every step doubles the previous size. These are starting values, not universal quality recommendations; larger atlases can require substantially more memory.
+The GUI starts with baked-texture output, **Auto** device selection, a voxel resolution of 576, and a 4096px texture size. Its single-page control deck groups output/device, geometry, surface color, texture finishing, transform, and pipeline options without tabs. The texture control uses discrete power-of-two steps: **128, 256, 512, 1024, 2048, 4096, 8192, 16384, and 32768px**. Every step doubles the previous size. These are starting values, not universal quality recommendations; larger atlases can require substantially more memory.
 
 ---
 
@@ -291,6 +291,8 @@ Vertex-color mode stores the transferred RGB values in the GLB mesh's vertex-col
 
 Baked-texture mode creates UV charts for the reconstructed mesh, packs the charts into a square atlas, rasterizes vertex colors across the UV triangles, encodes the atlas as PNG, and embeds the PNG in the GLB.
 
+The GUI also provides two optional texture-finishing controls. **Texture blur passes** applies a small chart-aware blur to the baked atlas (0–5 passes); only texels from the same UV island are blended. **Extra edge-smear padding** extends each chart’s edge colors farther into its reserved UV margin (0–8 pixels) to help reduce visible seams. Both settings default to zero and affect baked-texture mode only. Increasing edge-smear padding also reserves more space during atlas packing, so dense chart layouts may need a larger texture.
+
 Dense meshes can generate many UV charts. The packer checks whether the minimum chart rectangles can fit before searching for a larger usable chart scale, and it reports the chart count, atlas size, and padding when the minimum layout cannot fit. A larger atlas may help, but it also increases memory use and output size. If the atlas still cannot fit, reduce voxel resolution or use vertex-color mode.
 
 ---
@@ -328,6 +330,8 @@ glb_bytes, vertices, faces, colors = convert(
     device="auto",
     voxel_resolution=384,
     texture_size=4096,
+    texture_blur_iterations=0,  # 0–5; chart-aware blur passes
+    texture_smear_padding=0,     # 0–8; extra UV edge-smear pixels
 )
 ```
 
@@ -445,7 +449,7 @@ SplatForgePLY/
 │   ├── presets/               # JSON quality presets
 │   ├── spatial/               # NumPy spatial hash grid
 │   ├── ui/                    # Desktop application and widgets
-│   └── uvwrapping/            # UV chart generation, packer, rasterizer
+│   └── uvwrapping/            # UV chart generation, packer, rasterizer, texture filters
 ├── tests/                     # Automated tests
 ├── pyproject.toml             # Package metadata and optional extras
 ├── requirements.txt

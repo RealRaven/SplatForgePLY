@@ -300,11 +300,12 @@ def convert(
             vertex_colors=gltf_vertex_colors,
         )
     else:
-        # Reserve four texels for rasterizer edge dilation plus one texel
-        # between neighboring charts. Keep this margin capped at five pixels
-        # for larger atlases: increasing it with texture resolution wastes
-        # too much area when a mesh contains tens of thousands of small charts.
-        chart_padding = min(5, max(1, options.texture_size // 512 + 1))
+        # Reserve one isolation texel plus enough room for the rasterizer's
+        # edge-color smear. The optional user padding is included in the UV
+        # packer margin, so neighboring charts never get an overlapping bake.
+        base_chart_padding = min(5, max(1, options.texture_size // 512 + 1))
+        extra_smear = max(0, int(options.texture_smear_padding))
+        chart_padding = base_chart_padding + extra_smear
         vertex_mapping, texture_faces, uvs = unwrap(
             vertices,
             faces,
@@ -331,7 +332,8 @@ def convert(
             texture_faces,
             textured_colors,
             options.texture_size,
-            padding=min(4, max(0, chart_padding - 1)),
+            padding=max(0, chart_padding - 1),
+            blur_iterations=max(0, int(options.texture_blur_iterations)),
         )
         png_bytes = encode_png(atlas)
         if debug_dir is not None:
