@@ -1,3 +1,29 @@
+## 🚀 Version 0.2.0 Beta — Development Roadmap
+
+Branch: `feat/v0.2.0---beta`
+
+### Quality & Stability
+- [ ] Fix isolated mesh-color smoothing so both regression tests pass without `xfail`.
+- [ ] Preserve existing GLB export quality and backward compatibility.
+
+### Additional Export Formats
+- [ ] Add FBX export for reconstructed PLY Gaussian Splat meshes.
+- [ ] Add OBJ export with corresponding MTL and texture files.
+- [ ] Add an export-format selector for GLB, FBX, and OBJ.
+
+### Batch Processing
+- [ ] Support uploading multiple PLY files at once.
+- [ ] Support uploading ZIP archives containing PLY files.
+- [ ] Add an output-folder selector for batch exports.
+- [ ] Automatically process and save all resulting models into the selected folder.
+- [ ] Preserve original filenames for exported models.
+- [ ] Add batch progress tracking and per-file error reporting.
+- [ ] Allow batch processing without opening or rendering the 3D preview.
+
+### Future Development — Version 3
+- [ ] Explore integration of locally trained AI models and custom AI-assisted workflows.
+
+
 # 🔨 SplatForgePLY
 
 <p align="center">

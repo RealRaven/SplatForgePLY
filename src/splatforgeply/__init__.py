@@ -16,7 +16,7 @@ from splatforgeply.exceptions import (
 )
 from splatforgeply.formats.ply import read_ply
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "__version__",
