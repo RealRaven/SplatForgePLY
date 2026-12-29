@@ -187,7 +187,9 @@ def convert(
         density,
         level=level,
         spacing=spacing,
-        origin=origin,
+        # The voxelizers return the grid corner. Surface Nets needs the
+        # position of density[0, 0, 0], at the center of the first voxel.
+        origin=origin + 0.5 * spacing,
         interpolate=True,
     )
 
