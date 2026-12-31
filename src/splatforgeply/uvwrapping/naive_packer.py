@@ -417,9 +417,10 @@ def unwrap(
         texture_size: Square atlas resolution in pixels.
         padding: Empty texels reserved around every chart. The default 8-pixel
             margin keeps the rasterizer's 4-pixel edge dilation isolated.
-        max_normal_angle: Maximum angle between a chart seed normal and an
-            included face normal. The conservative 15-degree default limits
-            planar-projection distortion on curved surfaces.
+        max_normal_angle: Initial maximum angle between a chart seed normal
+            and an included face normal. If the resulting chart count cannot
+            fit, wider cones are tried automatically up to 75 degrees. Every
+            projected chart is still checked and split if it self-overlaps.
         max_faces_per_chart: Maximum number of faces in a projected chart.
             Oversized charts are split into smaller, spatially compact charts.
 
@@ -461,45 +462,84 @@ def unwrap(
     face_normals[degenerate] = np.array([0.0, 0.0, 1.0])
 
     adjacency = _build_face_adjacency(faces)
-    charts, _face_chart = _make_charts(face_normals, adjacency, max_normal_angle)
 
-    # Validate each connected planar chart before packing. If a projection folds
-    # over itself, split only that chart into smaller pieces instead of allowing
-    # overlapping UV triangles to reach the rasterizer.
-    safe_charts: list[list[int]] = []
+    # Dense, noisy reconstructions can produce more tiny charts than a texture
+    # can possibly hold when the normal cone is very conservative. Retry with
+    # progressively wider cones before failing. Every candidate chart is still
+    # checked for UV self-overlap and split when required, so this improves
+    # packing capacity without allowing overlapping atlas islands.
+    minimum_tile = 2 + 2 * padding
+    grid_capacity = (texture_size // minimum_tile) ** 2
+    angle_attempts = [float(max_normal_angle)]
+    for candidate_angle in (30.0, 45.0, 60.0, 75.0):
+        if candidate_angle > angle_attempts[-1] + 1e-9:
+            angle_attempts.append(candidate_angle)
+
+    selected_charts: list[list[int]] | None = None
     chart_data: list[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = []
-    for chart_faces in charts:
-        for safe_faces, data in _split_projected_chart(
-            vertices, faces, chart_faces, max_faces_per_chart
-        ):
-            safe_charts.append(safe_faces)
-            chart_data.append(data)
+    best_placements: list[tuple[int, int, int, int, bool]] = []
+    last_chart_count = 0
+    last_attempt_angle = angle_attempts[0]
 
-    charts = safe_charts
-    extents = np.zeros((len(charts), 2), dtype=np.float64)
-    for chart_id, data in enumerate(chart_data):
-        extents[chart_id] = data[3]
+    for attempt_angle in angle_attempts:
+        last_attempt_angle = attempt_angle
+        charts, _face_chart = _make_charts(
+            face_normals, adjacency, attempt_angle
+        )
+        last_chart_count = len(charts)
 
-    # Find the largest uniform scale that fits. The search first verifies the
-    # minimum 2x2px chart size, so extreme aspect ratios can never cause a
-    # false "could not pack" error just because an area-based estimate was far
-    # above the feasible scale.
-    pack_result = _find_pack_scale(
-        extents, texture_size, padding
-    )
-    if pack_result is None:
-        minimum_tile = 2 + 2 * padding
-        grid_capacity = (texture_size // minimum_tile) ** 2
+        # Chart projection can only preserve or increase the chart count. Skip
+        # its more expensive overlap checks when the current count already
+        # exceeds the absolute minimum-tile capacity of the target atlas.
+        if len(charts) > grid_capacity:
+            # If every face is already its own chart, widening the normal cone
+            # cannot help: the mesh has no usable shared-edge connectivity.
+            if len(charts) == len(faces):
+                break
+            continue
+
+        safe_charts: list[list[int]] = []
+        safe_chart_data: list[
+            tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]
+        ] = []
+        for chart_faces in charts:
+            for safe_faces, data in _split_projected_chart(
+                vertices, faces, chart_faces, max_faces_per_chart
+            ):
+                safe_charts.append(safe_faces)
+                safe_chart_data.append(data)
+
+        last_chart_count = len(safe_charts)
+        if last_chart_count > grid_capacity:
+            continue
+
+        extents = np.asarray(
+            [data[3] for data in safe_chart_data], dtype=np.float64
+        ).reshape((-1, 2))
+        pack_result = _find_pack_scale(extents, texture_size, padding)
+        if pack_result is not None:
+            _scale, best_placements = pack_result
+            selected_charts = safe_charts
+            chart_data = safe_chart_data
+            break
+
+    if selected_charts is None:
         raise RuntimeError(
-            f"Could not pack {len(charts):,} UV charts into a "
+            f"Could not pack {last_chart_count:,} UV charts into a "
             f"{texture_size}x{texture_size} texture with {padding}px chart padding, "
-            "even at the minimum 2x2px chart interior. "
+            "even after adaptive chart merging and at the minimum 2x2px chart interior. "
             f"Each chart needs at least {minimum_tile}x{minimum_tile}px; "
             f"a regular grid would hold about {grid_capacity:,} charts. "
-            "Select a larger texture size (4096px recommended), lower Voxel "
-            "Resolution, or use Vertex Colors."
+            f"The widest attempted normal cone was {last_attempt_angle:.0f} degrees. "
+            "Try a larger texture, lower Voxel Resolution, or Vertex Colors."
         )
-    low, best_placements = pack_result
+
+    charts = selected_charts
+    # Recompute the chosen scale from the placements' dimensions only once.
+    # _find_pack_scale has already selected the best scale; infer it from any
+    # non-zero chart extent and the corresponding packed interior dimensions.
+    # Keep the exact scale returned by the successful attempt.
+    low = _scale
 
     vertex_mapping: list[int] = []
     uv_list: list[tuple[float, float]] = []

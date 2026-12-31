@@ -28,7 +28,7 @@ class ConversionOptions:
 
     # Mesh cleanup and shape-preserving smoothing
     min_face_ratio: float = 0.002
-    mesh_smoothing: int = 50
+    mesh_smoothing: int = 1
 
     # Surface color denoising; zero passes disables this operation.
     color_smoothing_iterations: int = 2

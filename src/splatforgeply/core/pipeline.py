@@ -306,48 +306,70 @@ def convert(
         base_chart_padding = min(5, max(1, options.texture_size // 512 + 1))
         extra_smear = max(0, int(options.texture_smear_padding))
         chart_padding = base_chart_padding + extra_smear
-        vertex_mapping, texture_faces, uvs = unwrap(
-            vertices,
-            faces,
-            texture_size=options.texture_size,
-            padding=chart_padding,
-            max_normal_angle=(15.0 if options.texture_size >= 1024 else 30.0),
-        )
-        textured_vertices = vertices[vertex_mapping]
-        textured_colors = vertex_colors[vertex_mapping]
-        textured_normals = normals[vertex_mapping]
-        if debug_dir is not None:
-            _write_debug_mesh(
-                debug_dir / "08_uv_unwrapped_mesh.ply",
-                textured_vertices, texture_faces,
-                colors=textured_colors, normals=textured_normals, uvs=uvs,
+        try:
+            vertex_mapping, texture_faces, uvs = unwrap(
+                vertices,
+                faces,
+                texture_size=options.texture_size,
+                padding=chart_padding,
+                max_normal_angle=(15.0 if options.texture_size >= 1024 else 30.0),
             )
-            _save_debug_arrays(
-                debug_dir, "08_uv_data.npz",
-                vertex_mapping=vertex_mapping, faces=texture_faces, uvs=uvs,
+        except RuntimeError as exc:
+            # Some extremely fragmented/non-manifold meshes cannot fit a safe
+            # UV atlas at the requested size. Do not fail an otherwise valid
+            # PLY conversion: preserve the complete mesh and its per-vertex
+            # colors in GLB instead of dropping the model or crashing the UI.
+            if "Could not pack" not in str(exc):
+                raise
+            if debug_dir is not None:
+                (debug_dir / "08_texture_fallback.txt").write_text(
+                    "Texture atlas did not fit; exported GLB with vertex colors instead.\n"
+                    + str(exc) + "\n",
+                    encoding="utf-8",
+                )
+            glb_bytes = write_glb(
+                None,
+                vertices,
+                faces,
+                normals=normals,
+                vertex_colors=srgb_to_linear(vertex_colors),
             )
+        else:
+            textured_vertices = vertices[vertex_mapping]
+            textured_colors = vertex_colors[vertex_mapping]
+            textured_normals = normals[vertex_mapping]
+            if debug_dir is not None:
+                _write_debug_mesh(
+                    debug_dir / "08_uv_unwrapped_mesh.ply",
+                    textured_vertices, texture_faces,
+                    colors=textured_colors, normals=textured_normals, uvs=uvs,
+                )
+                _save_debug_arrays(
+                    debug_dir, "08_uv_data.npz",
+                    vertex_mapping=vertex_mapping, faces=texture_faces, uvs=uvs,
+                )
 
-        atlas = rasterize(
-            uvs,
-            texture_faces,
-            textured_colors,
-            options.texture_size,
-            padding=max(0, chart_padding - 1),
-            blur_iterations=max(0, int(options.texture_blur_iterations)),
-        )
-        png_bytes = encode_png(atlas)
-        if debug_dir is not None:
-            (debug_dir / "09_texture_atlas.png").write_bytes(png_bytes)
-            _save_debug_arrays(debug_dir, "09_texture_atlas.npz", rgba=atlas)
+            atlas = rasterize(
+                uvs,
+                texture_faces,
+                textured_colors,
+                options.texture_size,
+                padding=max(0, chart_padding - 1),
+                blur_iterations=max(0, int(options.texture_blur_iterations)),
+            )
+            png_bytes = encode_png(atlas)
+            if debug_dir is not None:
+                (debug_dir / "09_texture_atlas.png").write_bytes(png_bytes)
+                _save_debug_arrays(debug_dir, "09_texture_atlas.npz", rgba=atlas)
 
-        glb_bytes = write_glb(
-            None,
-            textured_vertices,
-            texture_faces,
-            normals=textured_normals,
-            uvs=uvs,
-            texture_png=png_bytes,
-        )
+            glb_bytes = write_glb(
+                None,
+                textured_vertices,
+                texture_faces,
+                normals=textured_normals,
+                uvs=uvs,
+                texture_png=png_bytes,
+            )
 
     if output_path is not None:
         output_path = Path(output_path)

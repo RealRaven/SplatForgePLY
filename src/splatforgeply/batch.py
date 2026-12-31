@@ -245,17 +245,48 @@ def _export(result, path: Path, fmt: str) -> None:
     elif fmt == "fbx":
         write_fbx(path, vertices, faces, colors, compute_vertex_normals(vertices, faces))
     elif fmt == "obj":
-        texture_size = 1024
-        mapping, texture_faces, uvs = unwrap(
-            vertices, faces, texture_size=texture_size, padding=4
-        )
-        atlas = rasterize(uvs, texture_faces, colors[mapping], texture_size, padding=3)
-        texture_path = path.with_name(path.stem + "_texture.png")
-        texture_path.write_bytes(encode_png(atlas))
-        write_obj(
-            path, vertices[mapping], texture_faces, colors[mapping],
-            compute_vertex_normals(vertices, faces)[mapping], uvs,
-            texture_name=texture_path.name,
-        )
+        normals = compute_vertex_normals(vertices, faces)
+        mapping = texture_faces = uvs = None
+        texture_size = 0
+
+        # OBJ is commonly used for larger reconstructed meshes too. A 1024px
+        # atlas can be far too small once chart padding is included, so try a
+        # practical 2K atlas first and 4K only when the chart layout needs it.
+        for candidate_size in (2048, 4096):
+            try:
+                mapping, texture_faces, uvs = unwrap(
+                    vertices, faces, texture_size=candidate_size, padding=5
+                )
+                texture_size = candidate_size
+                break
+            except RuntimeError as exc:
+                if "Could not pack" not in str(exc):
+                    raise
+
+        if mapping is None:
+            # A valid mesh must remain exportable even when no non-overlapping
+            # texture atlas can be fitted. OBJ's vertex-color extension keeps
+            # the original per-vertex colors; the MTL remains standards-valid.
+            _obj_path, mtl_path = write_obj(
+                path, vertices, faces, colors, normals
+            )
+            note = (
+                "# Texture atlas omitted because the mesh could not be packed "
+                "without UV overlap. Vertex colors are stored on OBJ vertices.\n"
+            )
+            mtl_path.write_text(
+                note + mtl_path.read_text(encoding="utf-8"), encoding="utf-8"
+            )
+        else:
+            atlas = rasterize(
+                uvs, texture_faces, colors[mapping], texture_size, padding=4
+            )
+            texture_path = path.with_name(path.stem + "_texture.png")
+            texture_path.write_bytes(encode_png(atlas))
+            write_obj(
+                path, vertices[mapping], texture_faces, colors[mapping],
+                normals[mapping], uvs,
+                texture_name=texture_path.name,
+            )
     else:
         raise ValueError(f"Unsupported export format: {fmt}")

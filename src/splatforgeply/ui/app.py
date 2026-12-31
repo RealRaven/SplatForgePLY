@@ -44,6 +44,7 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         self.mesh_colors = None
         self.is_busy = False
         self._batch_mode = False
+        self._requested_bake = False
         self._status_pulse = False
         self._action_button_redraw_after: str | None = None
 
@@ -459,6 +460,7 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
 
         source_path = self.input_path
         options = self.settings.get_options()
+        self._requested_bake = options["mode"] == "bake"
         self.glb_bytes = None
         self._set_busy(True)
         self.status_lbl.configure(text="BUILD IN PROGRESS")
@@ -499,8 +501,18 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         self.status_lbl.configure(text="BUILD COMPLETE")
         self.activity_label.configure(text="MODEL BUILD COMPLETE")
         size_mb = len(glb_bytes) / (1024 * 1024)
+        has_texture = b'"images"' in glb_bytes
+        has_vertex_colors = b'"COLOR_0"' in glb_bytes
+        material_note = (
+            "texture atlas" if has_texture else
+            "vertex colors (atlas fallback)"
+            if has_vertex_colors and self._requested_bake else
+            "vertex colors" if has_vertex_colors else
+            "mesh material"
+        )
         self.activity_detail.configure(
-            text=f"{len(vertices):,} vertices  ·  {len(faces):,} faces  ·  GLB {size_mb:.1f} MB"
+            text=(f"{len(vertices):,} vertices  ·  {len(faces):,} faces  ·  "
+                  f"GLB {size_mb:.1f} MB  ·  {material_note}")
         )
 
     def _on_error(self, message: str) -> None:

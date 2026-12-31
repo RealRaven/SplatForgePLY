@@ -211,3 +211,28 @@ def test_pipeline_exports_intermediate_steps(tmp_path, dense_cube_cloud):
     ]
     for filename in expected:
         assert (steps / filename).is_file(), filename
+
+
+def test_bake_mode_falls_back_to_vertex_colors_when_atlas_cannot_fit(
+    tmp_path, dense_cube_cloud, monkeypatch
+):
+    from splatforgeply.core import pipeline
+
+    positions, colors = dense_cube_cloud
+    ply = tmp_path / "dense_fallback.ply"
+    write_ply_binary(str(ply), positions, colors)
+
+    def cannot_pack(*_args, **_kwargs):
+        raise RuntimeError("Could not pack UV charts into texture")
+
+    monkeypatch.setattr(pipeline, "unwrap", cannot_pack)
+    glb_bytes, vertices, faces, out_colors = pipeline.convert(
+        ply, tmp_path / "dense_fallback.glb",
+        mode="bake", voxel_resolution=16,
+    )
+
+    gltf = _validate_glb(glb_bytes)
+    primitive = gltf["meshes"][0]["primitives"][0]
+    assert "COLOR_0" in primitive["attributes"]
+    assert "images" not in gltf
+    assert len(vertices) > 0 and len(faces) > 0 and len(out_colors) == len(vertices)

@@ -3,22 +3,22 @@
 Branch: `feat/v0.2.0---beta`
 
 ### Quality & Stability
-- [ ] Fix isolated mesh-color smoothing so both regression tests pass without `xfail`.
-- [ ] Preserve existing GLB export quality and backward compatibility.
+- [x] Fix isolated mesh-color smoothing so both regression tests pass without `xfail`.
+- [x] Preserve existing GLB export quality and backward compatibility.
 
 ### Additional Export Formats
-- [ ] Add FBX export for reconstructed PLY Gaussian Splat meshes.
-- [ ] Add OBJ export with corresponding MTL and texture files.
-- [ ] Add an export-format selector for GLB, FBX, and OBJ.
+- [x] Add FBX export for reconstructed PLY Gaussian Splat meshes.
+- [x] Add OBJ export with corresponding MTL and texture files (vertex-color fallback when no safe atlas fits).
+- [x] Add an export-format selector for GLB, FBX, and OBJ.
 
 ### Batch Processing
-- [ ] Support uploading multiple PLY files at once.
-- [ ] Support uploading ZIP archives containing PLY files.
-- [ ] Add an output-folder selector for batch exports.
-- [ ] Automatically process and save all resulting models into the selected folder.
-- [ ] Preserve original filenames for exported models.
-- [ ] Add batch progress tracking and per-file error reporting.
-- [ ] Allow batch processing without opening or rendering the 3D preview.
+- [x] Support uploading multiple PLY files at once.
+- [x] Support uploading ZIP archives containing PLY files.
+- [x] Add an output destination selector for batch ZIP exports.
+- [x] Automatically process and package all resulting models into the selected ZIP.
+- [x] Preserve original filenames for exported models.
+- [x] Add batch progress tracking and per-file error reporting.
+- [x] Allow batch processing without opening or rendering the 3D preview.
 
 ### Future Development — Version 3
 - [ ] Explore integration of locally trained AI models and custom AI-assisted workflows.
@@ -580,7 +580,7 @@ The project uses pytest for automated tests and Ruff for lint checks. Keep the N
 - **Partial GPU acceleration:** CUDA is currently used for voxelization only. Mesh extraction, mesh processing, color transfer, UV generation, rasterization, PNG encoding, and GLB writing remain CPU/NumPy operations.
 - **Voxel resolution and memory:** the density volume is cubic. Increasing resolution increases memory and processing cost rapidly; use the lowest resolution that preserves the geometry you need.
 - **Surface detail:** Surface Nets reconstructs a voxel-derived surface. Small steps can remain on curved or thin features, particularly at lower voxel resolutions.
-- **UV atlas capacity:** some meshes produce more charts or larger chart rectangles than an atlas can hold. Increase texture size when memory allows, reduce voxel resolution, or select vertex-color output if baking cannot fit.
+- **UV atlas capacity:** dense meshes may need wider UV chart grouping. The unwrapper now retries progressively wider normal cones while checking for UV overlap; if no safe atlas fits, GLB and OBJ preserve the mesh using vertex colors instead of failing the conversion.
 - **Texture memory:** an RGBA atlas grows with the square of its side length. Higher texture sizes increase peak memory, GLB size, and texture-processing time.
 - **Color fidelity:** transferred colors are based on the attributes decoded from the PLY. The output is not a full view-dependent 3DGS renderer and does not reproduce every effect of the original splat viewer.
 - **Preview renderer:** the GUI preview is a lightweight canvas-based mesh preview intended for quick inspection, not a replacement for Blender or a dedicated 3D viewer.
@@ -604,7 +604,7 @@ The desktop application includes a batch export workflow for multiple `.ply`
 files and `.zip` archives containing PLY files. Choose an output directory and
 select GLB, FBX, or OBJ. Batch conversion runs without opening the 3D preview,
 keeps each source basename, reports per-file failures, and continues processing
-remaining inputs. OBJ exports include an MTL and a generated PNG texture atlas.
+remaining inputs. OBJ exports include an MTL and a generated PNG texture atlas when an atlas fits; otherwise the OBJ keeps per-vertex colors and the MTL explains the fallback.
 The standalone Python API is `splatforgeply.batch.convert_batch(...)`.
 
 OBJ and ASCII FBX writers are dependency-free. GLB remains the default output

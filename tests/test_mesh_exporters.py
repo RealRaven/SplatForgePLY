@@ -28,3 +28,22 @@ def test_fbx_contains_geometry_and_vertex_colors(tmp_path: Path):
     assert "Geometry::SplatForgeMesh" in data
     assert "PolygonVertexIndex" in data
     assert "LayerElementColor" in data
+
+
+def test_obj_falls_back_to_vertex_colors_when_atlas_cannot_fit(tmp_path, monkeypatch):
+    from splatforgeply import batch
+
+    v, f, c, _n = mesh()
+
+    def cannot_pack(*_args, **_kwargs):
+        raise RuntimeError("Could not pack UV charts into texture")
+
+    monkeypatch.setattr(batch, "unwrap", cannot_pack)
+    batch._export((b"unused", v, f, c), tmp_path / "dense.obj", "obj")
+
+    obj_text = (tmp_path / "dense.obj").read_text()
+    mtl_text = (tmp_path / "dense.mtl").read_text()
+    assert "v 0 0 0 1 0 0" in obj_text
+    assert "mtllib dense.mtl" in obj_text
+    assert "Texture atlas omitted" in mtl_text
+    assert not (tmp_path / "dense_texture.png").exists()

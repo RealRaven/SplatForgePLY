@@ -205,3 +205,37 @@ def test_pack_scale_reports_true_minimum_capacity_failure():
 
     extents = np.ones((80_689, 2), dtype=np.float64)
     assert _find_pack_scale(extents, 2048, 5) is None
+
+
+def test_dense_curved_mesh_adaptively_merges_charts_to_fit_atlas():
+    """A conservative 15-degree charting pass should retry before failing."""
+    from splatforgeply.meshing.surface_nets_mesher import surface_nets
+    from splatforgeply.uvwrapping.naive_packer import (
+        _build_face_adjacency,
+        _face_normals_and_areas,
+        _make_charts,
+    )
+    from splatforgeply.uvwrapping.rasterizer import rasterize
+
+    axis = np.linspace(-1.2, 1.2, 32)
+    x, y, z = np.meshgrid(axis, axis, axis, indexing="ij")
+    density = 1.0 - np.sqrt(x * x + y * y + z * z)
+    vertices, faces = surface_nets(density, 0.0)
+
+    normals, _areas = _face_normals_and_areas(vertices, faces)
+    adjacency = _build_face_adjacency(faces)
+    strict_charts, _ = _make_charts(normals, adjacency, 15.0)
+    assert len(strict_charts) > (128 // 12) ** 2
+
+    mapping, uv_faces, uvs = unwrap(
+        vertices, faces, texture_size=128, padding=5, max_normal_angle=15.0
+    )
+    assert uv_faces.shape == faces.shape
+    assert len(mapping) >= len(vertices)
+    assert np.all((uvs >= 0.0) & (uvs <= 1.0))
+
+    atlas = rasterize(
+        uvs, uv_faces, np.tile([0.4, 0.6, 0.8], (len(uvs), 1)),
+        texture_size=128, padding=4,
+    )
+    assert atlas.shape == (128, 128, 4)
