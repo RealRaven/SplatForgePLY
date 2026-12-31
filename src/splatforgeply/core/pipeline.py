@@ -187,7 +187,7 @@ def convert(
         density,
         level=level,
         spacing=spacing,
-        origin=origin,
+        origin=origin + 0.5 * spacing,
         interpolate=True,
     )
 

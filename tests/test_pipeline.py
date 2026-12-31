@@ -38,6 +38,37 @@ def _validate_glb(data: bytes) -> dict:
     return json.loads(json_data)
 
 
+@pytest.mark.parametrize("resolution", [16, 24])
+def test_gaussian_center_is_preserved_in_glb(tmp_path: Path, resolution: int) -> None:
+    ply = tmp_path / "single.ply"
+    fields = "x y z opacity scale_0 scale_1 scale_2 rot_0 rot_1 rot_2 rot_3"
+    ply.write_text(
+        "ply\nformat ascii 1.0\nelement vertex 1\n"
+        + "".join(f"property float {name}\n" for name in fields.split())
+        + "end_header\n4 -2 7 2 0 0 0 1 0 0 0\n",
+        encoding="ascii",
+    )
+    glb, vertices, _, _ = convert(
+        ply, device="cpu", voxel_resolution=resolution, mesh_smoothing=0
+    )
+    expected = [4, -2, 7]
+    np.testing.assert_allclose((vertices.min(0) + vertices.max(0)) / 2, expected, atol=1e-6)
+    doc = _validate_glb(glb)
+    index = doc["meshes"][0]["primitives"][0]["attributes"]["POSITION"]
+    bounds = doc["accessors"][index]
+    center = (np.array(bounds["min"]) + np.array(bounds["max"])) / 2
+    np.testing.assert_allclose(center, expected, atol=1e-6)
+
+
+def test_point_cloud_is_meshed_at_bin_centers(tmp_path: Path) -> None:
+    # With 0.05 padding and 9 bins, all samples sit at exact 0.02-wide bin centers.
+    positions = (np.indices((5, 5, 5)).reshape(3, -1).T - 2) * 0.02
+    ply = tmp_path / "cube.ply"
+    write_ply_binary(str(ply), positions, np.ones_like(positions))
+    _, vertices, _, _ = convert(ply, device="cpu", voxel_resolution=9, mesh_smoothing=0)
+    np.testing.assert_allclose(vertices.min(0), -vertices.max(0), atol=1e-6)
+
+
 def test_end_to_end_produces_glb(tmp_path, dense_cube_cloud):
     positions, colors = dense_cube_cloud
     ply = tmp_path / "cube.ply"
