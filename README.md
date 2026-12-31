@@ -44,7 +44,7 @@ Branch: `feat/v0.2.0---beta`
   <img src="https://img.shields.io/badge/from--scratch-no%20trimesh%20%2F%20xatlas%20%2F%20Pillow-success.svg" alt="From scratch">
 </p>
 
-SplatForgePLY is a **local** Python application and command-line tool that reconstructs a triangle mesh from a 3D Gaussian Splatting (3DGS) PLY file and exports it as a glTF Binary (`.glb`) asset. It provides two output modes: **vertex colors** or a **baked PNG texture**.
+SplatForgePLY is a **local** Python application and command-line tool that reconstructs triangle meshes from 3D Gaussian Splatting (3DGS) PLY files. It exports GLB, FBX, and OBJ assets, including OBJ material and texture sidecars. It provides two output modes: **vertex colors** or a **baked PNG texture**.
 
 The reconstruction and export pipeline is implemented with Python and NumPy, including project-owned PLY parsing, Gaussian-aware voxelization, Surface Nets mesh extraction, color transfer, UV chart generation, texture rasterization, PNG encoding, and GLB writing. CUDA acceleration is available as an optional backend for voxelization through CuPy; the CPU/NumPy backend remains available independently.
 
@@ -63,7 +63,10 @@ SplatForgePLY runs **locally**. It does not require a cloud service, an AI accou
 - 🧹 Clean up small islands, outlier triangles, and degenerate faces
 - ✨ Apply optional shape-preserving Taubin mesh smoothing
 - 🎨 Transfer source colors to the reconstructed mesh and optionally smooth vertex colors
-- 🖼️ Export either vertex-colored GLB files or GLB files with a baked PNG texture
+- 🖼️ Export GLB files with vertex colors or a baked PNG texture
+- 🧩 Export reconstructed meshes as FBX or textured OBJ + MTL + PNG
+- 📦 Batch-convert multiple PLY files or PLY files inside ZIP archives without opening the 3D preview
+- 🗜️ Package selected formats (GLB, FBX, OBJ, or all three) into one output ZIP with a per-file conversion report
 - 🗺️ Generate connected UV charts, pack them into a texture atlas, and rasterize triangle colors into the atlas
 - ⚡ Select **Auto**, **CPU**, or **GPU** for the voxelization backend
 - 🎛️ Adjust reconstruction, color, texture, and transform settings in the desktop GUI or CLI
@@ -219,12 +222,13 @@ python -m splatforgeply.ui.app
 ### Typical GUI workflow
 
 1. Start SplatForgePLY.
-2. Select a `.ply` file using the input area, or drag one file onto it.
+2. Select a `.ply` file for a single-model preview, or select/drop a `.zip` archive containing multiple `.ply` files.
 3. Choose **Baked Texture** or **Vertex Colors**.
 4. Select **Auto**, **CPU**, or **GPU**.
 5. Adjust the mesh, color, texture, and transform settings as needed.
-6. Select **Generate Preview** to run the conversion and display a lightweight mesh preview.
-7. Select **Save GLB** to write the generated asset.
+6. For one PLY file, select **BUILD GLB** to generate the preview. Use the format selector and **EXPORT** button to save GLB, FBX, OBJ, or **ALL (ZIP)**.
+7. For batch conversion, choose **GLB**, **FBX**, **OBJ**, or **ALL** in the format selector, then click **BATCH → ZIP**. Alternatively, load a ZIP and click **CONVERT ZIP**. Choose the destination ZIP filename when prompted.
+8. The batch job converts every PLY found in the selected ZIP(s), or every individually selected PLY, without rendering the 3D preview. The resulting ZIP contains the requested model files, OBJ `.mtl` and texture `.png` sidecars when applicable, and `conversion-report.txt` with successful and failed files.
 
 The preview is intended for a quick visual check; it is not a full 3D renderer. The application reduces the number of displayed faces for large previews to keep the interface responsive.
 
@@ -233,6 +237,29 @@ Changing the selected input file clears the previous preview and disables saving
 ### GUI starting settings
 
 The GUI starts with baked-texture output, **Auto** device selection, a voxel resolution of 576, and a 4096px texture size. Its single-page control deck groups output/device, geometry, surface color, texture finishing, transform, and pipeline options without tabs. The texture control uses discrete power-of-two steps: **128, 256, 512, 1024, 2048, 4096, 8192, 16384, and 32768px**. Every step doubles the previous size. These are starting values, not universal quality recommendations; larger atlases can require substantially more memory.
+
+---
+
+## 📦 Batch ZIP conversion API
+
+The batch API accepts individual PLY files and ZIP archives containing PLY files. It can export one format or all three formats in a single output archive, without creating a 3D preview:
+
+```python
+from splatforgeply import convert_batch_to_zip
+
+result = convert_batch_to_zip(
+    inputs=["models.zip"],
+    output_zip="converted_models.zip",
+    export_formats="all",  # or "glb", "fbx", "obj"
+    device="cpu",
+)
+
+print("Converted:", result["completed"])
+print("Errors:", result["errors"])
+print("Archive:", result["archive_path"])
+```
+
+The output ZIP preserves folders from the input archive and contains OBJ material/texture sidecars as needed. Failed models are reported individually; successfully converted models remain in the archive.
 
 ---
 
@@ -570,3 +597,15 @@ SplatForgePLY is released under the MIT License. See [LICENSE](LICENSE) for the 
 
 - [Source repository](https://github.com/RealRaven/SplatForgePLY)
 - [Issue tracker](https://github.com/RealRaven/SplatForgePLY/issues)
+
+## Batch and additional exports
+
+The desktop application includes a batch export workflow for multiple `.ply`
+files and `.zip` archives containing PLY files. Choose an output directory and
+select GLB, FBX, or OBJ. Batch conversion runs without opening the 3D preview,
+keeps each source basename, reports per-file failures, and continues processing
+remaining inputs. OBJ exports include an MTL and a generated PNG texture atlas.
+The standalone Python API is `splatforgeply.batch.convert_batch(...)`.
+
+OBJ and ASCII FBX writers are dependency-free. GLB remains the default output
+and continues to use the existing GLB writer and conversion pipeline.

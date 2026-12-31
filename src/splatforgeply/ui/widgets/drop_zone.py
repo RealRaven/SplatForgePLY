@@ -1,4 +1,4 @@
-"""Styled PLY source picker with optional native drag-and-drop."""
+"""Styled PLY/ZIP source picker with optional native drag-and-drop."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ except ImportError:
 
 
 class DropZone(ctk.CTkFrame):
-    """Clickable source card that accepts one Gaussian-splat PLY file."""
+    """Clickable source card that accepts one PLY file or a ZIP of PLY files."""
 
     def __init__(self, master, on_file_selected):
         super().__init__(
@@ -45,7 +45,7 @@ class DropZone(ctk.CTkFrame):
         ).grid(row=0, column=0, sticky="w")
         ctk.CTkLabel(
             top,
-            text="PLY INPUT",
+            text="PLY / ZIP INPUT",
             font=ctk.CTkFont(family=theme.FONT_FAMILY, size=9, weight="bold"),
             text_color=theme.ACCENT_RED,
         ).grid(row=0, column=1, sticky="e")
@@ -65,9 +65,9 @@ class DropZone(ctk.CTkFrame):
         self.drop_label = ctk.CTkLabel(
             self.zone,
             text=(
-                "DROP A .PLY FILE HERE  ·  OR BROWSE"
+                "DROP A .PLY OR .ZIP HERE  ·  OR BROWSE"
                 if HAS_DND
-                else "SELECT A GAUSSIAN-SPLAT .PLY FILE"
+                else "SELECT A .PLY FILE OR ZIP ARCHIVE"
             ),
             font=ctk.CTkFont(family=theme.FONT_FAMILY, size=11, weight="bold"),
             text_color=theme.TEXT_MUTED,
@@ -77,7 +77,7 @@ class DropZone(ctk.CTkFrame):
 
         self.detail_label = ctk.CTkLabel(
             self.zone,
-            text="One source at a time · binary or ASCII PLY",
+            text="Single PLY preview or ZIP batch conversion · binary or ASCII PLY",
             font=ctk.CTkFont(family=theme.FONT_FAMILY, size=9),
             text_color=theme.TEXT_DIM,
             anchor="w",
@@ -116,8 +116,9 @@ class DropZone(ctk.CTkFrame):
 
     def _browse(self, _event=None) -> None:
         path = filedialog.askopenfilename(
-            title="Select a Gaussian-splat PLY file",
-            filetypes=[("PLY files", "*.ply"), ("All files", "*.*")],
+            title="Select a PLY file or ZIP archive",
+            filetypes=[("PLY files and ZIP archives", "*.ply *.zip"),
+                       ("PLY files", "*.ply"), ("ZIP archives", "*.zip")],
         )
         if path:
             self._set_file(Path(path))
@@ -133,8 +134,8 @@ class DropZone(ctk.CTkFrame):
             return "break"
         if len(dropped_paths) > 1:
             messagebox.showinfo(
-                "One file at a time",
-                "Please drop one PLY file at a time.",
+                "One source at a time",
+                "Drop one PLY file or one ZIP archive. Use BATCH → ZIP to select multiple PLY files.",
             )
             return "break"
 
@@ -143,10 +144,10 @@ class DropZone(ctk.CTkFrame):
 
     def _set_file(self, path: Path) -> None:
         path = path.expanduser()
-        if path.suffix.lower() != ".ply":
+        if path.suffix.lower() not in {".ply", ".zip"}:
             messagebox.showwarning(
                 "Unsupported file",
-                "Please select a file with the .ply extension.",
+                "Please select a .ply file or a .zip archive containing PLY files.",
             )
             return
         if not path.is_file():
@@ -163,7 +164,9 @@ class DropZone(ctk.CTkFrame):
         )
         size_text = f"{path.stat().st_size / (1024 * 1024):.1f} MB"
         self.detail_label.configure(
-            text=f"SOURCE LOCKED  ·  {size_text}  ·  click Browse to replace",
+            text=(f"ZIP INPUT  ·  {size_text}  ·  use BATCH → ZIP to convert all PLYs"
+                  if path.suffix.lower() == ".zip"
+                  else f"PLY INPUT  ·  {size_text}  ·  click Browse to replace"),
             text_color=theme.ACCENT_RED,
         )
         self.zone.configure(border_color=theme.ACCENT_RED)

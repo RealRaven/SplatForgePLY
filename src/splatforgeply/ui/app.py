@@ -11,6 +11,7 @@ import customtkinter as ctk
 from tkinterdnd2 import TkinterDnD
 
 from splatforgeply import convert
+from splatforgeply.batch import convert_batch_to_zip, export_mesh_to_zip, _export
 from splatforgeply.ui import theme
 from splatforgeply.ui.widgets.drop_zone import DropZone
 from splatforgeply.ui.widgets.preview import PreviewCanvas
@@ -36,8 +37,13 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 
         self.input_path: Path | None = None
+        self.batch_inputs: list[Path] = []
         self.glb_bytes: bytes | None = None
+        self.mesh_vertices = None
+        self.mesh_faces = None
+        self.mesh_colors = None
         self.is_busy = False
+        self._batch_mode = False
         self._status_pulse = False
         self._action_button_redraw_after: str | None = None
 
@@ -127,7 +133,8 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
             border_color=theme.BORDER_COLOR,
             text_color=theme.TEXT_MAIN,
             text_color_disabled=theme.TEXT_MUTED,
-            state="normal" if self.glb_bytes else "disabled",
+            state=("normal" if self.glb_bytes is not None and self.input_path is not None
+                   and self.input_path.suffix.lower() == ".ply" else "disabled"),
         )
 
         # CTkButton draws its visible face on an internal canvas. Calling its
@@ -364,7 +371,26 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
             state="disabled",
             command=self._save,
         )
-        self.btn_save.grid(row=0, column=1)
+        self.btn_save.grid(row=0, column=1, padx=(0, 8))
+
+        self.export_format_var = tk.StringVar(value="GLB")
+        self.export_format_menu = ctk.CTkOptionMenu(
+            actions, values=["GLB", "FBX", "OBJ", "ALL"], variable=self.export_format_var,
+            width=82, height=43, fg_color=theme.SURFACE_INSET,
+            button_color=theme.SURFACE_HOVER, button_hover_color=theme.BORDER_COLOR,
+            font=ctk.CTkFont(family=theme.FONT_FAMILY, size=10, weight="bold"),
+            command=self._on_export_format_change,
+        )
+        self.export_format_menu.grid(row=0, column=2, padx=(0, 8))
+        self.btn_batch = ctk.CTkButton(
+            actions, text="BATCH → ZIP", width=142, height=43,
+            corner_radius=9, fg_color=theme.SURFACE_INSET,
+            hover_color=theme.SURFACE_HOVER, border_width=1,
+            border_color=theme.BORDER_COLOR, text_color=theme.TEXT_MAIN,
+            font=ctk.CTkFont(family=theme.FONT_FAMILY, size=10, weight="bold"),
+            command=lambda: self._batch_export(use_current_archive=False),
+        )
+        self.btn_batch.grid(row=0, column=3)
 
     def _on_file_selected(self, path: Path) -> None:
         """Select a source and invalidate any previous conversion."""
@@ -372,6 +398,7 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
             return
         self.input_path = path
         self.glb_bytes = None
+        self.mesh_vertices = self.mesh_faces = self.mesh_colors = None
         self.btn_save.configure(
             state="disabled",
             text_color=theme.TEXT_MUTED,
@@ -383,20 +410,35 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         self.activity_label.configure(text="SOURCE FILE LOCKED IN")
         self.activity_detail.configure(text=path.name)
         self.preview.clear()
+        is_zip = path.suffix.lower() == ".zip"
+        self.btn_convert.configure(text="CONVERT ZIP" if is_zip else "BUILD GLB")
+        self.btn_save.configure(state="disabled")
+        self.mesh_info_label.configure(text="ZIP READY · PREVIEW SKIPPED" if is_zip else "SOURCE READY")
 
-    def _set_busy(self, busy: bool) -> None:
+    def _set_busy(self, busy: bool, batch: bool = False) -> None:
         self.is_busy = busy
+        self._batch_mode = batch if busy else False
+        is_zip = self.input_path is not None and self.input_path.suffix.lower() == ".zip"
         self.btn_convert.configure(
             state=tk.DISABLED if busy else tk.NORMAL,
-            text="BUILDING..." if busy else (
-                "REBUILD GLB" if self.glb_bytes else "BUILD GLB"
-            ),
+            text=("PACKAGING..." if batch and busy else "BUILDING..." if busy else
+                  "CONVERT ZIP" if is_zip else
+                  "REBUILD GLB" if self.glb_bytes else "BUILD GLB"),
         )
         if busy:
             self.btn_save.configure(state="disabled", fg_color=theme.SURFACE_INSET)
-            self.progressbar.start()
+            self.btn_batch.configure(state="disabled")
+            if batch:
+                self.progressbar.stop()
+                self.progressbar.configure(mode="determinate")
+                self.progressbar.set(0)
+            else:
+                self.progressbar.configure(mode="indeterminate")
+                self.progressbar.start()
         else:
+            self.btn_batch.configure(state="normal")
             self.progressbar.stop()
+            self.progressbar.configure(mode="indeterminate")
             self.progressbar.set(0)
 
         self._schedule_action_button_redraw()
@@ -408,8 +450,11 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         if self.input_path is None:
             messagebox.showinfo(
                 "Source required",
-                "Choose or drop a Gaussian-splat .ply file before building.",
+                "Choose or drop a Gaussian-splat .ply file or a ZIP archive containing PLY files.",
             )
+            return
+        if self.input_path.suffix.lower() == ".zip":
+            self._batch_export(use_current_archive=True)
             return
 
         source_path = self.input_path
@@ -442,6 +487,7 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
     def _on_success(self, glb_bytes, vertices, faces, colors) -> None:
         self._set_busy(False)
         self.glb_bytes = glb_bytes
+        self.mesh_vertices, self.mesh_faces, self.mesh_colors = vertices, faces, colors
         self.btn_convert.configure(text="REBUILD GLB")
         self.btn_save.configure(
             state="normal",
@@ -471,29 +517,155 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         self.activity_detail.configure(text="Review the error details and adjust the settings.")
         messagebox.showerror("SplatForgePLY build failed", message)
 
+    def _on_export_format_change(self, _value: str = "GLB") -> None:
+        if not hasattr(self, "btn_save"):
+            return
+        selected = self.export_format_var.get().upper()
+        self.btn_save.configure(text="EXPORT ALL (ZIP)" if selected == "ALL"
+                                else f"EXPORT {selected}")
+
     def _save(self) -> None:
-        """Save the most recently generated GLB file."""
-        if not self.glb_bytes or self.input_path is None:
+        """Export the current preview as one format or a ZIP of all formats."""
+        if self.glb_bytes is None or self.input_path is None:
+            return
+        export_format = self.export_format_var.get().lower()
+        if export_format == "all":
+            destination = filedialog.asksaveasfilename(
+                title="Export GLB + FBX + OBJ as ZIP",
+                initialfile=f"{self.input_path.stem}_all_formats.zip",
+                filetypes=[("ZIP archive", "*.zip")],
+                defaultextension=".zip",
+            )
+            if not destination:
+                return
+            try:
+                result = (self.glb_bytes, self.mesh_vertices,
+                          self.mesh_faces, self.mesh_colors)
+                output = export_mesh_to_zip(
+                    result, destination, "all", self.input_path.stem
+                )
+            except Exception as exc:
+                messagebox.showerror("Export failed", str(exc))
+                return
+            self.status_lbl.configure(text="EXPORT COMPLETE")
+            self.activity_label.configure(text="ALL FORMATS PACKAGED")
+            self.activity_detail.configure(text=output.name)
             return
 
+        extension = f".{export_format}"
         destination = filedialog.asksaveasfilename(
-            title="Export GLB model",
-            initialfile=self.input_path.with_suffix(".glb").name,
-            filetypes=[("GLB models", "*.glb")],
-            defaultextension=".glb",
+            title=f"Export {export_format.upper()} model",
+            initialfile=self.input_path.with_suffix(extension).name,
+            filetypes=[(f"{export_format.upper()} models", f"*{extension}")],
+            defaultextension=extension,
         )
         if not destination:
             return
-
         try:
-            Path(destination).write_bytes(self.glb_bytes)
-        except OSError as exc:
+            result = (self.glb_bytes, self.mesh_vertices,
+                      self.mesh_faces, self.mesh_colors)
+            _export(result, Path(destination), export_format)
+        except Exception as exc:
             messagebox.showerror("Export failed", str(exc))
             return
-
         self.status_lbl.configure(text="EXPORT COMPLETE")
-        self.activity_label.configure(text="GLB EXPORTED")
+        self.activity_label.configure(text=f"{export_format.upper()} EXPORTED")
         self.activity_detail.configure(text=Path(destination).name)
+
+    def _batch_export(self, use_current_archive: bool = True) -> None:
+        """Convert selected PLYs/ZIP members and package all outputs in one ZIP."""
+        if self.is_busy:
+            return
+
+        # When a ZIP is already loaded in the drop zone, use it directly rather
+        # than asking the user to browse for the same archive a second time.
+        if (use_current_archive and self.input_path is not None
+                and self.input_path.suffix.lower() == ".zip"):
+            selected = (str(self.input_path),)
+        else:
+            selected = filedialog.askopenfilenames(
+                title="Select one or more PLY files or ZIP archives",
+                filetypes=[("PLY files and ZIP archives", "*.ply *.zip"),
+                           ("PLY files", "*.ply"), ("ZIP archives", "*.zip")],
+            )
+        if not selected:
+            return
+
+        default_name = (f"{Path(selected[0]).stem}_converted.zip"
+                        if len(selected) == 1 else "SplatForgePLY_Exports.zip")
+        output_zip = filedialog.asksaveasfilename(
+            title="Save converted models ZIP",
+            initialfile=default_name,
+            filetypes=[("ZIP archive", "*.zip")],
+            defaultextension=".zip",
+        )
+        if not output_zip:
+            return
+
+        export_format = self.export_format_var.get().lower()
+        options = self.settings.get_options()
+        self._set_busy(True, batch=True)
+        self.status_lbl.configure(text="BATCH IN PROGRESS")
+        self.activity_label.configure(text=f"BATCH → ZIP · {export_format.upper()}")
+        self.activity_detail.configure(text="Scanning ZIP contents · preview disabled")
+
+        def worker() -> None:
+            try:
+                def progress(done: int, total: int, filename: str) -> None:
+                    try:
+                        self.after(0, self._update_batch_progress,
+                                   done, total, filename)
+                    except tk.TclError:
+                        pass
+
+                formats = "all" if export_format == "all" else export_format
+                result = convert_batch_to_zip(
+                    selected, output_zip, formats, progress, **options
+                )
+                self.after(0, self._on_batch_complete, result)
+            except Exception as exc:
+                try:
+                    self.after(0, self._on_error, str(exc))
+                except tk.TclError:
+                    pass
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _update_batch_progress(self, done: int, total: int, filename: str) -> None:
+        if total > 0:
+            self.progressbar.set(done / total)
+        self.activity_detail.configure(
+            text=f"{done} / {total} models · {filename} · preview disabled"
+        )
+
+    def _on_batch_complete(self, result: dict) -> None:
+        self._set_busy(False)
+        completed = result["completed"]
+        errors = result["errors"]
+        archive_path = Path(result["archive_path"])
+        formats = ", ".join(fmt.upper() for fmt in result["formats"])
+        self.status_lbl.configure(
+            text="BATCH COMPLETE" if not errors else "BATCH FINISHED · ERRORS"
+        )
+        self.activity_label.configure(
+            text=f"{len(completed)} EXPORTED · {len(errors)} FAILED"
+        )
+        self.activity_detail.configure(
+            text=f"ZIP saved: {archive_path} · {formats}"
+        )
+        if errors:
+            messagebox.showwarning(
+                "Batch export finished with errors",
+                f"Saved successful exports to:\n{archive_path}\n\n"
+                + "\n".join(errors[:20])
+                + "\n\nSee conversion-report.txt inside the ZIP for the full report.",
+            )
+        else:
+            messagebox.showinfo(
+                "Batch export complete",
+                f"Converted {len(completed)} model(s).\n\n"
+                f"Formats: {formats}\n\nSaved ZIP:\n{archive_path}",
+            )
 
     def _animate_status_indicator(self) -> None:
         """Give the status indicator a restrained red pulse."""

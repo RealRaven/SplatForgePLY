@@ -10,13 +10,6 @@ from splatforgeply.core.color_transfer import (
 from splatforgeply.formats.ply.properties import srgb_to_linear
 
 
-@pytest.mark.xfail(
-    reason=(
-        "Current smooth_mesh_colors implementation does not reduce this "
-        "isolated-outlier fixture; keep as a regression target."
-    ),
-    strict=False,
-)
 def test_mesh_color_smoothing_reduces_isolated_color_outlier():
     vertices = np.array(
         [[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0]], dtype=np.float64
@@ -85,13 +78,6 @@ def _make_flat_grid(nx: int = 7, ny: int = 7):
     return vertices, np.asarray(faces, dtype=np.int64)
 
 
-@pytest.mark.xfail(
-    reason=(
-        "Current smooth_mesh_colors implementation does not remove this "
-        "isolated speckle; keep as a regression target."
-    ),
-    strict=False,
-)
 def test_mesh_color_smoothing_removes_isolated_chromatic_speckle():
     vertices, faces = _make_flat_grid()
     normals = np.tile([0.0, 0.0, 1.0], (len(vertices), 1))

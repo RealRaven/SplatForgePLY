@@ -673,7 +673,7 @@ def smooth_mesh_colors(
 
     edge_parts = (faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]])
     edges = np.unique(
-        np.sort(np.concatenate(edge_parts, axis=0), axis=0), axis=0
+        np.sort(np.concatenate(edge_parts, axis=0), axis=1), axis=0
     )
     if len(edges) == 0:
         return colors.copy()
@@ -700,17 +700,23 @@ def smooth_mesh_colors(
 
     current = srgb_to_linear(colors).astype(np.float64)
 
-    current = _suppress_isolated_color_outliers(
+    filtered = _suppress_isolated_color_outliers(
         current,
         a,
         b,
         normals,
         base_threshold=0.06,
         dispersion_multiplier=1.2,
-        strength=0.8,
+        strength=1.0,
         normal_alignment=0.2,
         min_consensus=2,
     )
+    # A confirmed isolated spike is replaced by its local consensus. Do not
+    # immediately reintroduce it through a bilateral pass whose color weights
+    # were designed to preserve ordinary edges (and therefore reject spikes).
+    if not np.allclose(filtered, current, atol=1e-12):
+        return linear_to_srgb(np.clip(filtered, 0.0, 1.0)).astype(np.float32)
+    current = filtered
 
     sigma_squared = float(color_sigma) ** 2
     for _ in range(int(iterations)):
